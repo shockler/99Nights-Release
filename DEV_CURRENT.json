@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-dev.4",
+  "version": "1.0.0-dev.5",
   "channel": "Dev",
-  "source_commit": "e2d5b77a684e71ceb63e96e423051162130c922a",
-  "source_head": "75b164599142f9aa6f667cc88d1f695232ae3f41",
+  "source_commit": "88db48e247165a0419a44ef0edced676161a9e9f",
+  "source_head": "72c6b7ae9e258528cd7d7f6ab5568da4b974a779",
   "launcher_version": "1.0.1",
   "files": {
-    "99Nights.dev.lua": "a9a93224c26222f01907930f165450b96d44faf887fcc88c802082f463f5d912",
+    "99Nights.dev.lua": "f46fc8a61c65ad79d25fb807ff64cf54bff7498783d6cd66c18b8f61dcfa3bfb",
     "MetaEpiphany_Launcher_v1.lua": "10d504e865319f43b5f835402a58e9f3cac41f31f0f86edd6e5feab58e5e6186"
   },
-  "validation": "Merged source PR #4; source bundle reproduced and SHA-256 verified. Latest CI not confirmed; live planting behavior unverified."
+  "validation": "Source PR #5 CI passed (46961121591); source bundle reproduced and SHA-256 verified. Live chopping and server acceptance unverified."
 }
