@@ -1,0 +1,32 @@
+name: Verify DEV payload
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m pip install lupa==2.6
+      - run: |
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          from lupa import LuaRuntime
+          m=json.loads(Path('DEV_CURRENT.json').read_text())
+          assert set(m['files'])=={'99Nights.dev.lua','MetaEpiphany_Launcher_v1.lua'}
+          check=LuaRuntime().eval('function(s) local f,e=load(s); assert(f,e) end')
+          for name,expected in m['files'].items():
+              data=Path(name).read_bytes()
+              assert hashlib.sha256(data).hexdigest()==expected,name
+              check(data.decode('utf8'))
+          assert m['channel']=='Dev'
+          print('DEV hashes and syntax PASS')
+          PY
