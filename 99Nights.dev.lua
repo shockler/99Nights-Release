@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.2"
+local VERSION="1.0.0-dev.3"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -376,11 +376,79 @@ end)
 end
 
 end)()
+MODULES["Kids"]=(function()
+return function(ctx)
+local names={dinokid="Dino Kid",krakenkid="Kraken Kid",squidkid="Squid Kid",koalakid="Koala Kid"}
+local function label(x)
+    local key=string.lower(x.Name):gsub("[%s_%-]","")
+    return names[key]
+end
+local function folder(root,name)
+    return root and root:FindFirstChild(name)
+end
+local function scan()
+    local _,_,r=ctx.Character()
+    local rows={}
+    if not r then return rows end
+    local missing=folder(folder(workspace,"Map"),"MissingKids")
+    local characters=folder(workspace,"Characters")
+    local seen={}
+    local function add(x,name,source)
+        if seen[x] then return end
+        local p=ctx.Position(x)
+        if not p then return end
+        seen[x]=true
+        table.insert(rows,{item=x,name=name,distance=(p-r.Position).Magnitude,source=source})
+    end
+    local function visit(x,inherited)
+        local name=label(x) or inherited
+        if ctx.Position(x) then
+            add(x,name or (x.Name.." (?)"),"MissingKids")
+            return
+        end
+        if x:IsA("Folder") or x:IsA("Model") then
+            for _,child in ipairs(x:GetChildren()) do
+                if child:IsA("Folder") or child:IsA("Model") or (name and child:IsA("BasePart")) then
+                    visit(child,name)
+                end
+            end
+        end
+    end
+    -- The dump confirms this world folder exists, but it was empty.
+    -- Unknown physical entries are explicitly candidates, not verified child identities.
+    if missing then
+        for _,x in ipairs(missing:GetChildren()) do
+            visit(x,nil)
+        end
+    end
+    -- Some live builds may place named NPCs in Characters instead.
+    -- Do not scan notice boards, replicated templates, GUI, or arbitrary descendants.
+    if characters then
+        for _,x in ipairs(characters:GetChildren()) do
+            local name=label(x)
+            if name then add(x,name,"Characters (?)") end
+        end
+    end
+    table.sort(rows,function(a,b) return a.distance<b.distance end)
+    return rows
+end
+function ctx.KidCandidates() return scan() end
+function ctx.TeleportKid(target)
+    for _,row in ipairs(scan()) do
+        if row.item==target then return ctx.Teleport(target) end
+    end
+    ctx.Say("Kid candidate unavailable; scan again")
+    return false
+end
+end
+
+end)()
 MODULES["Interface"]=(function()
 return function(ctx)
 local gui=ctx.Gui
 local chestTab=false
 local farmTab=false
+local kidsTab=false
 local candidates,teleport,chest=ctx.Candidates,ctx.Teleport,ctx.IsChest
 local camp,nextChest,toggleSpeed=ctx.Camp,ctx.NextChest,ctx.ToggleSpeed
 local function make(class, parent, props)
@@ -440,12 +508,19 @@ local function refresh()
     farmInfo.Text=ctx.FarmInfo
     if farmTab then return end
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
-    local rows=candidates(chestTab)
+    local rows=kidsTab and ctx.KidCandidates() or candidates(chestTab)
+    if kidsTab and #rows==0 then
+        make("TextLabel",list,{Text="No loaded kid candidates. Upgrade fire/explore, then recheck.",TextWrapped=true,
+            Position=UDim2.fromOffset(0,0),Size=UDim2.fromOffset(338,52),TextSize=13})
+        list.CanvasSize=UDim2.fromOffset(0,52)
+        return
+    end
     for i,row in ipairs(rows) do
         local x=row.item
-        button(list,string.format("%s | %.0f studs%s",x.Name,row.distance,chestTab and " | ?" or ""),
+        button(list,kidsTab and string.format("%s | %.0f | TP",row.name,row.distance) or string.format("%s | %.0f studs%s",x.Name,row.distance,chestTab and " | ?" or ""),
             0,(i-1)*30,338,function()
-                if teleport(x) and chest(x) then ctx.Selected=x end
+                if kidsTab then ctx.TeleportKid(x)
+                elseif teleport(x) and chest(x) then ctx.Selected=x end
             end)
     end
     list.CanvasSize=UDim2.fromOffset(0,#rows*30)
@@ -469,13 +544,14 @@ end
 button(panel,"B Camp",8,8,100,camp)
 button(panel,"C Chest",116,8,100,nextChest)
 button(panel,"R Speed",224,8,100,toggleSpeed)
-button(panel,"Items",8,40,76,function() farmTab=false; chestTab=false; refresh() end)
-button(panel,"Chests (?)",88,40,83,function() farmTab=false; chestTab=true; refresh() end)
-button(panel,"FARM",175,40,75,function() farmTab=true; refresh() end)
+button(panel,"Items",8,40,64,function() farmTab=false; kidsTab=false; chestTab=false; refresh() end)
+button(panel,"Chests (?)",76,40,80,function() farmTab=false; kidsTab=false; chestTab=true; refresh() end)
+button(panel,"KIDS",160,40,56,function() farmTab=false; kidsTab=true; chestTab=false; refresh() end)
+button(panel,"FARM",220,40,64,function() farmTab=true; kidsTab=false; refresh() end)
 local filter
-filter=button(panel,"Priority: ON",254,40,108,function()
+filter=button(panel,"Priority: ON",288,40,74,function()
     ctx.ImportantOnly=not ctx.ImportantOnly
-    filter.Text="Priority: "..(ctx.ImportantOnly and "ON" or "OFF")
+    filter.Text=ctx.ImportantOnly and "Priority: ON" or "Priority: OFF"
     refresh()
 end)
 button(panel,"Snapshot chest",186,72,176,snapshot)
@@ -512,7 +588,7 @@ end)
 end
 
 end)()
-local MODULE_ORDER={"World","Speed","Farm","Interface","Controls"}
+local MODULE_ORDER={"World","Speed","Farm","Kids","Interface","Controls"}
 local env=(type(getgenv)=="function" and getgenv()) or shared
 assert(type(env)=="table","Executor environment unavailable")
 assert(game.GameId==7326934954 or ((not game.GameId or game.GameId==0) and game.PlaceId==126509999114328),"Wrong game")

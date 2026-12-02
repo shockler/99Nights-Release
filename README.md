@@ -1,4 +1,4 @@
-# 99 Nights DEV — 1.0.0-dev.2
+# 99 Nights DEV — 1.0.0-dev.3
 
 Generated runtime payload for Meta Epiphany Universal Launcher; no STABLE release.
 
@@ -8,6 +8,8 @@ Replace the existing `MetaEpiphany_Launcher_v1.lua` in your executor Auto Execut
 
 B/C/Items: improved landing clearance, streaming retry and diagnostics. C still requires manual chest confirmation. R maintains opt-in speed across item changes. FARM: experimental Fast Chop click assist, Chop Aura, Kill Aura and filtered Auto Collect; all OFF by default. Bag capacity is detected or manually entered. Server acceptance, request semantics, and live behavior remain unverified.
 
-Validation: DEV.2 source PR #2 merged for user testing; exact deterministic bundle and SHA-256 verified. Latest CI and Roblox/Delta gameplay are not yet confirmed.
+KIDS tab: scans loaded candidates from Map.MissingKids and exact named NPCs in Characters, sorted by distance. Manual TP only; unknown names are marked (?). Actual rescue state and live model layout are unverified. FARM unchanged.
+
+Validation: DEV.3 source PR #3 merged for user testing; exact deterministic bundle and SHA-256 verified. Latest CI and Roblox/Delta gameplay are not yet confirmed.
 
 DEV_CURRENT.json records source provenance and exact SHA-256 hashes. No Iron Soul or Silly Seal repository or STABLE release was changed.

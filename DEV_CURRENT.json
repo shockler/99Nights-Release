@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-dev.2",
+  "version": "1.0.0-dev.3",
   "channel": "Dev",
-  "source_commit": "5c38ebb1a2985fbeee41eb2faeafd54d17e676c5",
-  "source_head": "97e15fe582a8639d14d43b464d2bc66a511afc77",
+  "source_commit": "04be340dacac672755ecd122abdd560d9c9eadc4",
+  "source_head": "c13b997b9b023ead3dd2f22f50e182d3afcf2c08",
   "launcher_version": "1.0.1",
   "files": {
-    "99Nights.dev.lua": "46ecb4f6829799bf72c7e069d4b69f1be797276ac83b03eb4abe748a9422e201",
+    "99Nights.dev.lua": "b01e0ad12254866416afbc01b162ea0f3e95d43635547f374fc249154c835129",
     "MetaEpiphany_Launcher_v1.lua": "10d504e865319f43b5f835402a58e9f3cac41f31f0f86edd6e5feab58e5e6186"
   },
-  "validation": "Merged source PR #2; source bundle reproduced and SHA-256 verified. Latest CI results not yet confirmed; experimental live testing required."
+  "validation": "Merged source PR #3; source bundle reproduced and SHA-256 verified. Latest CI results not confirmed; live child layout and teleport acceptance unverified."
 }
