@@ -21,6 +21,7 @@ jobs:
           from pathlib import Path
           from lupa import LuaRuntime
           m=json.loads(Path('DEV_CURRENT.json').read_text())
+          assert set(m['files'])=={'99Nights.dev.lua','MetaEpiphany_Launcher_v1.lua'}
           check=LuaRuntime().eval('function(s) local f,e=load(s); assert(f,e) end')
           for name,expected in m['files'].items():
               data=Path(name).read_bytes()
