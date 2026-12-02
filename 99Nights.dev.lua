@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.1"
+local VERSION="1.0.0-dev.2"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -31,31 +31,68 @@ local function teleport(x)
     local c,h,r=character()
     local p=position(x)
     if not c or not p then say("Target/character unavailable or not streamed in"); return false end
-    -- Experimental landing offset, NOT a coordinate or range obtained from the log.
+    -- Use a body clearance volume above the floor, not the entire avatar/tool bounding box at the root.
+    if x:IsA("Model") then
+        local ok,box=pcall(function() return x:GetBoundingBox() end)
+        if ok then p=box.Position end
+    end
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances={c,x}
     params.RespectCanCollide=true
-    for _,offset in ipairs({Vector3.new(8,0,0),Vector3.new(-8,0,0),Vector3.new(0,0,8),Vector3.new(0,0,-8)}) do
-        local hit=workspace:Raycast(p+offset+Vector3.new(0,12,0),Vector3.new(0,-40,0),params)
-        if hit and hit.Normal.Y>0.65 then
-            local landing=hit.Position+Vector3.new(0,h.HipHeight+r.Size.Y/2+0.5,0)
-            local overlap=OverlapParams.new()
-            overlap.FilterType=Enum.RaycastFilterType.Exclude
-            overlap.FilterDescendantsInstances={c}
-            overlap.RespectCanCollide=true
-            local _,size=c:GetBoundingBox()
-            if #workspace:GetPartBoundsInBox(CFrame.new(landing),size,overlap)==0 then
-                c:PivotTo(CFrame.new(landing)*r.CFrame.Rotation*(r.CFrame:Inverse()*c:GetPivot()))
-                r.AssemblyLinearVelocity=Vector3.zero
-                r.AssemblyAngularVelocity=Vector3.zero
-                say("Moved locally to "..x.Name.."; server acceptance unverified")
-                return true
+    local overlap=OverlapParams.new()
+    overlap.FilterType=Enum.RaycastFilterType.Exclude
+    overlap.FilterDescendantsInstances={c}
+    overlap.RespectCanCollide=true
+    overlap.MaxParts=1
+    local footDistance=math.max(0,h.HipHeight)+r.Size.Y/2
+    if h.RigType==Enum.HumanoidRigType.R6 then
+        local leg=c:FindFirstChild("Left Leg")
+        if leg then footDistance=footDistance+leg.Size.Y end
+    end
+    local clearance=0.65
+    local bodyHeight=math.max(3,footDistance+math.max(2,r.Size.Y)-clearance)
+    local bodySize=Vector3.new(math.max(2.4,r.Size.X+0.4),bodyHeight,math.max(2.4,r.Size.Z+0.4))
+    local angles={0,math.pi/2,math.pi,3*math.pi/2,math.pi/4,3*math.pi/4,5*math.pi/4,7*math.pi/4}
+    local stats={missing=0,steep=0,blocked=0}
+    local function findLanding()
+        for _,radius in ipairs({4,6,8,12,16}) do
+            for _,angle in ipairs(angles) do
+                local offset=Vector3.new(radius*math.cos(angle),0,radius*math.sin(angle))
+                -- Start near target height to reduce picking a roof above an indoor chest.
+                local hit=workspace:Raycast(p+offset+Vector3.new(0,4,0),Vector3.new(0,-28,0),params)
+                if not hit then stats.missing=stats.missing+1
+                elseif hit.Normal.Y<=0.65 or hit.Position.Y>p.Y+2.5 then stats.steep=stats.steep+1
+                else
+                    local center=hit.Position+Vector3.new(0,clearance+bodyHeight/2,0)
+                    if #workspace:GetPartBoundsInBox(CFrame.new(center),bodySize,overlap)==0 then
+                        return hit.Position+Vector3.new(0,footDistance+0.2,0)
+                    end
+                    stats.blocked=stats.blocked+1
+                end
             end
         end
     end
-    say("No clear landing point found; move closer and retry")
-    return false
+    local landing=findLanding()
+    if not landing and stats.missing>0 and workspace.StreamingEnabled and (p-r.Position).Magnitude>80 then
+        say("Requesting nearby terrain; retrying landing check")
+        pcall(function() player:RequestStreamAroundAsync(p,2) end)
+        local current=character()
+        if current~=c or not position(x) or not ctx.Alive then
+            say("Target/character changed; retry"); return false
+        end
+        landing=findLanding()
+    end
+    if not landing then
+        say(string.format("No clear landing: no floor %d | steep/high %d | blocked %d",stats.missing,stats.steep,stats.blocked))
+        return false
+    end
+    if not ctx.Alive or character()~=c or not position(x) then return false end
+    c:PivotTo(c:GetPivot()+(landing-r.Position))
+    r.AssemblyLinearVelocity=Vector3.zero
+    r.AssemblyAngularVelocity=Vector3.zero
+    say("Moved locally to "..x.Name.."; server acceptance unverified")
+    return true
 end
 local function candidates(wantChest)
     local items=workspace:FindFirstChild("Items")
@@ -94,14 +131,19 @@ end
 end)()
 MODULES["Speed"]=(function()
 return function(ctx)
-local speedState,speedConnection
+local speedState
 local function say(s) ctx.Say(s) end
 local character=ctx.Character
 local function stopSpeed()
-    if speedConnection then speedConnection:Disconnect(); speedConnection=nil end
     local s=speedState
     speedState=nil
-    if s and s.h.Parent and s.h.WalkSpeed==s.applied then s.h.WalkSpeed=s.before end
+    if not s then return end
+    if s.worker and coroutine.running()~=s.worker then
+        pcall(task.cancel,s.worker)
+    end
+    if s.h.Parent and s.h.WalkSpeed==s.applied then
+        s.h.WalkSpeed=s.before
+    end
 end
 local function toggleSpeed()
     if speedState then stopSpeed(); say("Speed OFF"); return end
@@ -110,11 +152,25 @@ local function toggleSpeed()
     if not h or not v or v~=v or v==math.huge or v<=h.WalkSpeed then
         say("Enter a finite speed greater than current WalkSpeed; no verified preset") return
     end
-    speedState={h=h,before=h.WalkSpeed,applied=v}
+    local s={h=h,before=h.WalkSpeed,applied=v}
+    speedState=s
     h.WalkSpeed=v
-    speedConnection=h:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
-        if speedState and h.WalkSpeed~=speedState.applied then
-            stopSpeed(); say("Game changed speed; toggle cancelled")
+    -- Check at a bounded interval so item-equipping speed resets do not
+    -- cancel the user's toggle or cause recursive change-event writes.
+    s.worker=task.spawn(function()
+        while ctx.Alive and speedState==s do
+            task.wait(0.15)
+            if not ctx.Alive or speedState~=s then break end
+            local _,current=character()
+            if current~=s.h then
+                stopSpeed(); say("Speed OFF: character unavailable"); break
+            end
+            local value=s.h.WalkSpeed
+            if value~=s.applied then
+                s.before=value
+                -- Preserve a zero-speed movement lock; resume on normal movement.
+                if value>0 then s.h.WalkSpeed=s.applied end
+            end
         end
     end)
     say("Speed ON: "..v.." (local test)")
@@ -125,10 +181,206 @@ ctx.ToggleSpeed=toggleSpeed
 end
 
 end)()
+MODULES["Farm"]=(function()
+return function(ctx)
+local player=ctx.Player
+local UIS=game:GetService("UserInputService")
+local cfg={FastChop=false,ChopAura=false,KillAura=false,AutoCollect=false,
+    Filter={Wood=true,RawMeat=true,CookedMeat=true,Scrap=true,Fuel=true,Sapling=false,Pelt=false}}
+ctx.Farm=cfg
+ctx.FarmInfo="FARM OFF"
+ctx.FarmRadiusText=function() return "15" end
+ctx.FarmCapacityText=function() return "" end
+local axes={["Old Axe"]=true,["Good Axe"]=true,["Strong Axe"]=true,Chainsaw=true}
+local melee={["Old Axe"]=true,["Good Axe"]=true,["Strong Axe"]=true,Chainsaw=true,
+    Spear=true,["Poison Spear"]=true}
+local trees={["Small Tree"]=true,["Big Tree"]=true}
+local mobs={Bunny=true,Turkey=true,Wolf=true,["Alpha Wolf"]=true,Bear=true,Cultist=true}
+local groups={
+    Log="Wood",Sapling="Sapling",Morsel="RawMeat",["Raw Morsel"]="RawMeat",
+    ["Turkey Leg"]="RawMeat",["Raw Turkey Leg"]="RawMeat",["Raw Steak"]="RawMeat",
+    ["Cooked Morsel"]="CookedMeat",["Cooked Turkey Leg"]="CookedMeat",["Cooked Steak"]="CookedMeat",
+    Bolt="Scrap",["Sheet Metal"]="Scrap",["Old Radio"]="Scrap",Coal="Fuel",["Fuel Canister"]="Fuel",
+    ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
+local lastHit=setmetatable({},{__mode="k"})
+local lastCollect=setmetatable({},{__mode="k"})
+local queued,queuedAt
+local seq=math.floor(os.time()*1000)+math.floor((os.clock()%1)*1000)
+local counters={attack=0,collect=0,errors=0}
+local worker
+local function folder(root,name) return root and root:FindFirstChild(name) end
+local function radius()
+    local n=tonumber(ctx.FarmRadiusText()) or 15
+    if n~=n or n==math.huge or n==-math.huge then n=15 end
+    return math.max(5,math.min(30,n))
+end
+local function remote(name)
+    local rs=game:GetService("ReplicatedStorage")
+    local r=folder(folder(rs,"RemoteEvents"),name)
+    if r and r:IsA("RemoteFunction") then return r end
+end
+local function itemPosition(x)
+    local main=folder(x,"Main")
+    return ctx.Position(main) or ctx.Position(x)
+end
+local function equipped(allow)
+    local inv=folder(player,"Inventory")
+    if not inv then return end
+    local pg=folder(player,"PlayerGui")
+    local ui=folder(pg,"Interface")
+    local hot=ui and ui:FindFirstChild("Hotbar",true)
+    for _,x in ipairs(inv:GetChildren()) do
+        if allow[x.Name] then
+            local b=folder(hot,"Button"..x.Name)
+            local stroke=folder(b,"EquippedStroke")
+            if (stroke and stroke.Enabled==true) or x:GetAttribute("Equipped")==true
+                or x:GetAttribute("IsEquipped")==true then return x end
+        end
+    end
+end
+local function bagAndCount(c)
+    local inv=folder(player,"Inventory")
+    local contents=folder(player,"ItemBag")
+    if not inv or not contents then return end
+    local sack
+    for _,x in ipairs(inv:GetChildren()) do
+        if x.Name=="Old Sack" or x.Name=="Good Sack" or x.Name=="Giant Sack" then
+            sack=x; break
+        end
+    end
+    if not sack then return end
+    local cap=tonumber(ctx.FarmCapacityText())
+    if not cap or cap~=cap or cap<1 or cap>100 then
+        cap=tonumber(sack:GetAttribute("Capacity"))
+        if not cap or cap<1 or cap>100 then cap=sack.Name=="Old Sack" and 5 or nil end
+        local handle=folder(c,"ToolHandle")
+        local amount=handle and handle:FindFirstChild("BagAmount",true)
+        local label=amount and amount:FindFirstChildWhichIsA("TextLabel",true)
+        if label then
+            local observed=tonumber(string.match(label.Text,"/%s*(%d+)"))
+            if observed and observed>0 and observed<=100 then cap=observed end
+        end
+    end
+    return sack,#contents:GetChildren(),cap
+end
+local function nearest(container,accept,r,now,last,interval)
+    local best,dist=nil,radius()
+    if not container then return end
+    for _,x in ipairs(container:GetChildren()) do
+        if accept(x) and (not last[x] or now-last[x]>=interval) then
+            local p=itemPosition(x)
+            if p then
+                local d=(p-r.Position).Magnitude
+                if d<=dist then best,dist=x,d end
+            end
+        end
+    end
+    return best
+end
+local function attack(target,weapon,r,now)
+    local p=itemPosition(target)
+    if not p or (p-r.Position).Magnitude>radius() or not weapon then return end
+    local rf=remote("ToolDamageObject")
+    if not rf then ctx.FarmInfo="Attack remote unavailable"; return end
+    lastHit[target]=now
+    seq=seq+1
+    -- Observed five-argument signature. Request identifier and final flag
+    -- semantics are unverified; do not assert a kill or server acceptance.
+    local ok,result=pcall(function()
+        return rf:InvokeServer(target,weapon,tostring(seq).."_"..tostring(player.UserId),r.CFrame,false)
+    end)
+    counters.attack=counters.attack+1
+    if not ok or result==false then counters.errors=counters.errors+1 end
+    ctx.FarmInfo="Attack requests "..counters.attack.." | errors/rejections "..counters.errors
+end
+local function collect(c,r,now)
+    local sack,count,cap=bagAndCount(c)
+    if not sack then ctx.FarmInfo="Collect: bag unavailable"; return end
+    if not cap then ctx.FarmInfo="Collect: enter bag capacity"; return end
+    if count>=cap then ctx.FarmInfo="Bag full "..count.."/"..cap; return end
+    local items=folder(workspace,"Items")
+    local target=nearest(items,function(x)
+        local group=groups[x.Name]; return group and cfg.Filter[group]
+    end,r,now,lastCollect,1.2)
+    if not target then return end
+    local rf=remote("RequestBagStoreItem")
+    if not rf then ctx.FarmInfo="Collect remote unavailable"; return end
+    lastCollect[target]=now
+    local ok,result=pcall(function() return rf:InvokeServer(sack,target) end)
+    counters.collect=counters.collect+1
+    if not ok or result==false then counters.errors=counters.errors+1 end
+    ctx.FarmInfo="Collect requests "..counters.collect.." | bag "..count.."/"..cap.." | errors/rejections "..counters.errors
+end
+local function isTree(x) return trees[x.Name]==true end
+local function isMob(x)
+    if not mobs[x.Name] then return false end
+    local h=x:FindFirstChildOfClass("Humanoid")
+    return not h or h.Health>0
+end
+local function step()
+    if not (cfg.FastChop or cfg.ChopAura or cfg.KillAura or cfg.AutoCollect) then return end
+    if game.PlaceId~=126509999114328 then return end
+    local c,h,r=ctx.Character()
+    if not c or not h or not r then return end
+    local now=os.clock()
+    local foliage=folder(folder(workspace,"Map"),"Foliage")
+    local characters=folder(workspace,"Characters")
+    local weapon=equipped(melee)
+    local target
+    if weapon and cfg.FastChop and queued then
+        if now-queuedAt<0.8 and queued:IsDescendantOf(workspace) and axes[weapon.Name] then
+            if not lastHit[queued] or now-lastHit[queued]>=0.25 then target=queued end
+        end
+        queued=nil
+    end
+    if weapon and not target and cfg.ChopAura and axes[weapon.Name] then
+        target=nearest(foliage,isTree,r,now,lastHit,0.6)
+    end
+    if weapon and not target and cfg.KillAura then
+        target=nearest(characters,isMob,r,now,lastHit,0.6)
+    end
+    if target then attack(target,weapon,r,now)
+    elseif (cfg.ChopAura or cfg.KillAura or cfg.FastChop) and not weapon then
+        ctx.FarmInfo="Equip a supported melee tool"
+    end
+    if cfg.AutoCollect and ctx.Alive then collect(c,r,now) end
+end
+ctx.FarmStep=step
+ctx.Connect(UIS.InputBegan,function(input,processed)
+    if processed or not cfg.FastChop or UIS:GetFocusedTextBox() then return end
+    if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    local ok,target=pcall(function() return player:GetMouse().Target end)
+    local foliage=folder(folder(workspace,"Map"),"Foliage")
+    if not ok or not foliage then return end
+    while target and target.Parent~=foliage do target=target.Parent end
+    if target and isTree(target) then queued=target; queuedAt=os.clock() end
+end)
+function ctx.ResetFarm()
+    cfg.FastChop=false; cfg.ChopAura=false; cfg.KillAura=false; cfg.AutoCollect=false
+    queued=nil; ctx.FarmInfo="FARM OFF"
+end
+function ctx.StopFarm()
+    ctx.ResetFarm()
+    if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
+    worker=nil
+end
+worker=task.spawn(function()
+    while ctx.Alive do
+        task.wait(0.25)
+        if ctx.Alive then
+            local ok,err=pcall(step)
+            if not ok then ctx.FarmInfo="FARM error: "..tostring(err); ctx.ResetFarm(); ctx.FarmInfo="FARM paused: "..tostring(err) end
+        end
+    end
+end)
+end
+
+end)()
 MODULES["Interface"]=(function()
 return function(ctx)
 local gui=ctx.Gui
 local chestTab=false
+local farmTab=false
 local candidates,teleport,chest=ctx.Candidates,ctx.Teleport,ctx.IsChest
 local camp,nextChest,toggleSpeed=ctx.Camp,ctx.NextChest,ctx.ToggleSpeed
 local function make(class, parent, props)
@@ -154,7 +406,39 @@ ctx.SpeedText=function() return speedBox.Text end
 ctx.Say=say
 local list=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,144),Size=UDim2.fromOffset(354,214),
     CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=6})
+local farmPanel=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,144),Size=UDim2.fromOffset(354,214),
+    CanvasSize=UDim2.fromOffset(0,290),ScrollBarThickness=6,Visible=false})
+local farmButtons={}
+local groupButtons={}
+for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect"}) do
+    farmButtons[name]=button(farmPanel,name..": OFF",0,(i-1)*30,330,function()
+        ctx.Farm[name]=not ctx.Farm[name]
+        farmButtons[name].Text=name..": "..(ctx.Farm[name] and "ON" or "OFF")
+    end)
+end
+local farmRadius=make("TextBox",farmPanel,{Position=UDim2.fromOffset(0,120),Size=UDim2.fromOffset(164,28),
+    PlaceholderText="Radius (5-30)",Text="15",ClearTextOnFocus=false,TextSize=13})
+local farmCapacity=make("TextBox",farmPanel,{Position=UDim2.fromOffset(166,120),Size=UDim2.fromOffset(164,28),
+    PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,TextSize=13})
+ctx.FarmRadiusText=function() return farmRadius.Text end
+ctx.FarmCapacityText=function() return farmCapacity.Text end
+for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt"}) do
+    local x=((i-1)%2)*165
+    local y=150+math.floor((i-1)/2)*30
+    groupButtons[name]=button(farmPanel,name,x,y,163,function()
+        ctx.Farm.Filter[name]=not ctx.Farm.Filter[name]
+        groupButtons[name].Text=name..": "..(ctx.Farm.Filter[name] and "ON" or "OFF")
+    end)
+end
+local farmInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,270),Size=UDim2.fromOffset(330,50),
+    TextWrapped=true,TextSize=13,Text="FARM OFF"})
+farmPanel.CanvasSize=UDim2.fromOffset(0,324)
 local function refresh()
+    list.Visible=not farmTab; farmPanel.Visible=farmTab
+    for name,b in pairs(farmButtons) do b.Text=name..": "..(ctx.Farm[name] and "ON" or "OFF") end
+    for name,b in pairs(groupButtons) do b.Text=name..": "..(ctx.Farm.Filter[name] and "ON" or "OFF") end
+    farmInfo.Text=ctx.FarmInfo
+    if farmTab then return end
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
     local rows=candidates(chestTab)
     for i,row in ipairs(rows) do
@@ -185,10 +469,11 @@ end
 button(panel,"B Camp",8,8,100,camp)
 button(panel,"C Chest",116,8,100,nextChest)
 button(panel,"R Speed",224,8,100,toggleSpeed)
-button(panel,"Items",8,40,100,function() chestTab=false; refresh() end)
-button(panel,"Chests (?)",116,40,100,function() chestTab=true; refresh() end)
+button(panel,"Items",8,40,76,function() farmTab=false; chestTab=false; refresh() end)
+button(panel,"Chests (?)",88,40,83,function() farmTab=false; chestTab=true; refresh() end)
+button(panel,"FARM",175,40,75,function() farmTab=true; refresh() end)
 local filter
-filter=button(panel,"Priority: ON",224,40,138,function()
+filter=button(panel,"Priority: ON",254,40,108,function()
     ctx.ImportantOnly=not ctx.ImportantOnly
     filter.Text="Priority: "..(ctx.ImportantOnly and "ON" or "OFF")
     refresh()
@@ -216,7 +501,7 @@ ctx.Connect(UIS.InputBegan,function(input,processed)
     elseif input.KeyCode==Enum.KeyCode.R then ctx.ToggleSpeed() end
 end)
 ctx.Connect(ctx.Player.CharacterAdded,function()
-    ctx.StopSpeed(); ctx.Selected=nil; ctx.Say("Respawn: speed OFF")
+    ctx.StopSpeed(); ctx.ResetFarm(); ctx.Selected=nil; ctx.Say("Respawn: speed/FARM OFF")
 end)
 ctx.Worker=task.spawn(function()
     while ctx.Alive do
@@ -227,7 +512,7 @@ end)
 end
 
 end)()
-local MODULE_ORDER={"World","Speed","Interface","Controls"}
+local MODULE_ORDER={"World","Speed","Farm","Interface","Controls"}
 local env=(type(getgenv)=="function" and getgenv()) or shared
 assert(type(env)=="table","Executor environment unavailable")
 assert(game.GameId==7326934954 or ((not game.GameId or game.GameId==0) and game.PlaceId==126509999114328),"Wrong game")
@@ -251,6 +536,7 @@ function ctx.Stop()
     ctx.Alive=false; ctx.Ready=false
     if ctx.Worker and coroutine.running()~=ctx.Worker then task.cancel(ctx.Worker) end
     if ctx.StopSpeed then ctx.StopSpeed() end
+    if ctx.StopFarm then ctx.StopFarm() end
     for _,c in ipairs(ctx.Connections) do c:Disconnect() end
     ctx.Connections={}
     if ctx.Gui then ctx.Gui:Destroy() end

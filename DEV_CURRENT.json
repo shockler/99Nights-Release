@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-dev.1",
+  "version": "1.0.0-dev.2",
   "channel": "Dev",
-  "source_commit": "6b3a68c29c203115f76f4c2a4c0c860cf90f0117",
-  "source_head": "035bbe2587e669a509c0cba11ac4d334c51e3a94",
+  "source_commit": "5c38ebb1a2985fbeee41eb2faeafd54d17e676c5",
+  "source_head": "97e15fe582a8639d14d43b464d2bc66a511afc77",
   "launcher_version": "1.0.1",
   "files": {
-    "99Nights.dev.lua": "0f5d8794f578a71583f7bbeb1ab83c25f62523e662191ae93b80a7232afa1264",
+    "99Nights.dev.lua": "46ecb4f6829799bf72c7e069d4b69f1be797276ac83b03eb4abe748a9422e201",
     "MetaEpiphany_Launcher_v1.lua": "10d504e865319f43b5f835402a58e9f3cac41f31f0f86edd6e5feab58e5e6186"
   },
-  "validation": "Lua 5.4 syntax and mocked lifecycle/launcher regression tests; not in-game validation"
+  "validation": "Merged source PR #2; source bundle reproduced and SHA-256 verified. Latest CI results not yet confirmed; experimental live testing required."
 }
