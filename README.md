@@ -1,4 +1,4 @@
-# 99 Nights DEV — 1.0.0-dev.3
+# 99 Nights DEV — 1.0.0-dev.4
 
 Generated runtime payload for Meta Epiphany Universal Launcher; no STABLE release.
 
@@ -10,6 +10,8 @@ B/C/Items: improved landing clearance, streaming retry and diagnostics. C still 
 
 KIDS tab: scans loaded candidates from Map.MissingKids and exact named NPCs in Characters, sorted by distance. Manual TP only; unknown names are marked (?). Actual rescue state and live model layout are unverified. FARM unchanged.
 
-Validation: DEV.3 source PR #3 merged for user testing; exact deterministic bundle and SHA-256 verified. Latest CI and Roblox/Delta gameplay are not yet confirmed.
+DEV.4 adds opt-in Auto Plant of nearby loose Saplings and H hide/show UI. Auto Collect leaves Saplings alone while Auto Plant is enabled. Direct planting acceptance remains experimental.
+
+Validation: DEV.4 source PR #4 merged for user testing; exact deterministic bundle and SHA-256 verified. Latest CI and Roblox/Delta gameplay are not yet confirmed.
 
 DEV_CURRENT.json records source provenance and exact SHA-256 hashes. No Iron Soul or Silly Seal repository or STABLE release was changed.

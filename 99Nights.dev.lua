@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.3"
+local VERSION="1.0.0-dev.4"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -185,7 +185,7 @@ MODULES["Farm"]=(function()
 return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
-local cfg={FastChop=false,ChopAura=false,KillAura=false,AutoCollect=false,
+local cfg={FastChop=false,ChopAura=false,KillAura=false,AutoCollect=false,AutoPlant=false,
     Filter={Wood=true,RawMeat=true,CookedMeat=true,Scrap=true,Fuel=true,Sapling=false,Pelt=false}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM OFF"
@@ -204,9 +204,10 @@ local groups={
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
 local lastCollect=setmetatable({},{__mode="k"})
+local lastPlant=setmetatable({},{__mode="k"})
 local queued,queuedAt
 local seq=math.floor(os.time()*1000)+math.floor((os.clock()%1)*1000)
-local counters={attack=0,collect=0,errors=0}
+local counters={attack=0,collect=0,plant=0,errors=0}
 local worker
 local function folder(root,name) return root and root:FindFirstChild(name) end
 local function radius()
@@ -300,7 +301,7 @@ local function collect(c,r,now)
     if count>=cap then ctx.FarmInfo="Bag full "..count.."/"..cap; return end
     local items=folder(workspace,"Items")
     local target=nearest(items,function(x)
-        local group=groups[x.Name]; return group and cfg.Filter[group]
+        local group=groups[x.Name]; return group and cfg.Filter[group] and not (cfg.AutoPlant and group=="Sapling")
     end,r,now,lastCollect,1.2)
     if not target then return end
     local rf=remote("RequestBagStoreItem")
@@ -311,6 +312,30 @@ local function collect(c,r,now)
     if not ok or result==false then counters.errors=counters.errors+1 end
     ctx.FarmInfo="Collect requests "..counters.collect.." | bag "..count.."/"..cap.." | errors/rejections "..counters.errors
 end
+local function plant(c,r,now)
+    local items=folder(workspace,"Items")
+    local target=nearest(items,function(x) return x.Name=="Sapling" end,r,now,lastPlant,3)
+    if not target then return end
+    local p=itemPosition(target)
+    if not p or target.Parent~=items then return end
+    local rf=remote("RequestPlantItem")
+    if not rf then ctx.FarmInfo="Plant remote unavailable"; return end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={c,items}
+    params.RespectCanCollide=true
+    local hit=workspace:Raycast(p+Vector3.new(0,5,0),Vector3.new(0,-16,0),params)
+    lastPlant[target]=now
+    if not hit or hit.Normal.Y<0.8 or (hit.Position-r.Position).Magnitude>radius() then
+        ctx.FarmInfo="Plant: no suitable ground"; return
+    end
+    if hit.Material==Enum.Material.Water then return end
+    if not ctx.Alive or not cfg.AutoPlant or target.Parent~=items then return end
+    local ok,result=pcall(function() return rf:InvokeServer(target,hit.Position) end)
+    counters.plant=counters.plant+1
+    if not ok or result==false then counters.errors=counters.errors+1 end
+    ctx.FarmInfo="Plant requests "..counters.plant.." | errors/rejections "..counters.errors
+end
 local function isTree(x) return trees[x.Name]==true end
 local function isMob(x)
     if not mobs[x.Name] then return false end
@@ -318,7 +343,7 @@ local function isMob(x)
     return not h or h.Health>0
 end
 local function step()
-    if not (cfg.FastChop or cfg.ChopAura or cfg.KillAura or cfg.AutoCollect) then return end
+    if not (cfg.FastChop or cfg.ChopAura or cfg.KillAura or cfg.AutoCollect or cfg.AutoPlant) then return end
     if game.PlaceId~=126509999114328 then return end
     local c,h,r=ctx.Character()
     if not c or not h or not r then return end
@@ -343,6 +368,7 @@ local function step()
     elseif (cfg.ChopAura or cfg.KillAura or cfg.FastChop) and not weapon then
         ctx.FarmInfo="Equip a supported melee tool"
     end
+    if cfg.AutoPlant and ctx.Alive then plant(c,r,now) end
     if cfg.AutoCollect and ctx.Alive then collect(c,r,now) end
 end
 ctx.FarmStep=step
@@ -356,7 +382,7 @@ ctx.Connect(UIS.InputBegan,function(input,processed)
     if target and isTree(target) then queued=target; queuedAt=os.clock() end
 end)
 function ctx.ResetFarm()
-    cfg.FastChop=false; cfg.ChopAura=false; cfg.KillAura=false; cfg.AutoCollect=false
+    cfg.FastChop=false; cfg.ChopAura=false; cfg.KillAura=false; cfg.AutoCollect=false; cfg.AutoPlant=false
     queued=nil; ctx.FarmInfo="FARM OFF"
 end
 function ctx.StopFarm()
@@ -467,7 +493,7 @@ local function button(parent, text, x,y,w, fn)
 end
 local status = make("TextLabel",panel,{Position=UDim2.fromOffset(8,365),
     Size=UDim2.fromOffset(354,88),TextWrapped=true,TextSize=14,
-    BackgroundTransparency=1,TextColor3=Color3.new(1,1,1),Text="Ready: B camp | C chest | R speed"})
+    BackgroundTransparency=1,TextColor3=Color3.new(1,1,1),Text="Ready: B camp | C chest | R speed | H UI"})
 local function say(s) status.Text=s end
 local speedBox=make("TextBox",panel,{Position=UDim2.fromOffset(8,72),Size=UDim2.fromOffset(170,28),PlaceholderText="Speed: enter a test value",Text="",ClearTextOnFocus=false,TextSize=13})
 ctx.SpeedText=function() return speedBox.Text end
@@ -478,29 +504,29 @@ local farmPanel=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,144),Si
     CanvasSize=UDim2.fromOffset(0,290),ScrollBarThickness=6,Visible=false})
 local farmButtons={}
 local groupButtons={}
-for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect"}) do
+for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant"}) do
     farmButtons[name]=button(farmPanel,name..": OFF",0,(i-1)*30,330,function()
         ctx.Farm[name]=not ctx.Farm[name]
         farmButtons[name].Text=name..": "..(ctx.Farm[name] and "ON" or "OFF")
     end)
 end
-local farmRadius=make("TextBox",farmPanel,{Position=UDim2.fromOffset(0,120),Size=UDim2.fromOffset(164,28),
+local farmRadius=make("TextBox",farmPanel,{Position=UDim2.fromOffset(0,150),Size=UDim2.fromOffset(164,28),
     PlaceholderText="Radius (5-30)",Text="15",ClearTextOnFocus=false,TextSize=13})
-local farmCapacity=make("TextBox",farmPanel,{Position=UDim2.fromOffset(166,120),Size=UDim2.fromOffset(164,28),
+local farmCapacity=make("TextBox",farmPanel,{Position=UDim2.fromOffset(166,150),Size=UDim2.fromOffset(164,28),
     PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,TextSize=13})
 ctx.FarmRadiusText=function() return farmRadius.Text end
 ctx.FarmCapacityText=function() return farmCapacity.Text end
 for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt"}) do
     local x=((i-1)%2)*165
-    local y=150+math.floor((i-1)/2)*30
+    local y=180+math.floor((i-1)/2)*30
     groupButtons[name]=button(farmPanel,name,x,y,163,function()
         ctx.Farm.Filter[name]=not ctx.Farm.Filter[name]
         groupButtons[name].Text=name..": "..(ctx.Farm.Filter[name] and "ON" or "OFF")
     end)
 end
-local farmInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,270),Size=UDim2.fromOffset(330,50),
+local farmInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,300),Size=UDim2.fromOffset(330,50),
     TextWrapped=true,TextSize=13,Text="FARM OFF"})
-farmPanel.CanvasSize=UDim2.fromOffset(0,324)
+farmPanel.CanvasSize=UDim2.fromOffset(0,354)
 local function refresh()
     list.Visible=not farmTab; farmPanel.Visible=farmTab
     for name,b in pairs(farmButtons) do b.Text=name..": "..(ctx.Farm[name] and "ON" or "OFF") end
@@ -543,7 +569,7 @@ local function snapshot()
 end
 button(panel,"B Camp",8,8,100,camp)
 button(panel,"C Chest",116,8,100,nextChest)
-button(panel,"R Speed",224,8,100,toggleSpeed)
+button(panel,"R Speed",224,8,90,toggleSpeed)
 button(panel,"Items",8,40,64,function() farmTab=false; kidsTab=false; chestTab=false; refresh() end)
 button(panel,"Chests (?)",76,40,80,function() farmTab=false; kidsTab=false; chestTab=true; refresh() end)
 button(panel,"KIDS",160,40,56,function() farmTab=false; kidsTab=true; chestTab=false; refresh() end)
@@ -560,7 +586,11 @@ button(panel,"I opened selected chest",8,108,200,function()
     else say("Select a chest first") end
 end)
 button(panel,"Reset list",216,108,100,function() table.clear(ctx.Confirmed); refresh(); say("Manual marks cleared") end)
-button(panel,"X",332,8,30,function() ctx.Stop() end)
+button(panel,"H",318,8,20,function() ctx.ToggleUI() end)
+button(panel,"X",342,8,20,function() ctx.Stop() end)
+function ctx.ToggleUI()
+    panel.Visible=not (panel.Visible~=false)
+end
 
 ctx.Refresh=refresh
 refresh()
@@ -574,7 +604,8 @@ ctx.Connect(UIS.InputBegan,function(input,processed)
     if processed or UIS:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.B then ctx.Camp()
     elseif input.KeyCode==Enum.KeyCode.C then ctx.NextChest()
-    elseif input.KeyCode==Enum.KeyCode.R then ctx.ToggleSpeed() end
+    elseif input.KeyCode==Enum.KeyCode.R then ctx.ToggleSpeed()
+    elseif input.KeyCode==Enum.KeyCode.H then ctx.ToggleUI() end
 end)
 ctx.Connect(ctx.Player.CharacterAdded,function()
     ctx.StopSpeed(); ctx.ResetFarm(); ctx.Selected=nil; ctx.Say("Respawn: speed/FARM OFF")
