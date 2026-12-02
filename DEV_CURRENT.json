@@ -1,0 +1,9 @@
+{
+  "version": "1.0.0-dev.1",
+  "channel": "Dev",
+  "source_commit": "6b3a68c29c203115f76f4c2a4c0c860cf90f0117",
+  "source_head": "035bbe2587e669a509c0cba11ac4d334c51e3a94",
+  "launcher_version": "1.0.1",
+  "files": {},
+  "validation": "Lua 5.4 syntax and mocked lifecycle/launcher regression tests; not in-game validation"
+}
