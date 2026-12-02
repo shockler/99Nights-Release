@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.4"
+local VERSION="1.0.0-dev.5"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -189,12 +189,17 @@ local cfg={FastChop=false,ChopAura=false,KillAura=false,AutoCollect=false,AutoPl
     Filter={Wood=true,RawMeat=true,CookedMeat=true,Scrap=true,Fuel=true,Sapling=false,Pelt=false}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM OFF"
+ctx.TreeDebug="TREE OFF"
 ctx.FarmRadiusText=function() return "15" end
 ctx.FarmCapacityText=function() return "" end
 local axes={["Old Axe"]=true,["Good Axe"]=true,["Strong Axe"]=true,Chainsaw=true}
 local melee={["Old Axe"]=true,["Good Axe"]=true,["Strong Axe"]=true,Chainsaw=true,
     Spear=true,["Poison Spear"]=true}
-local trees={["Small Tree"]=true,["Big Tree"]=true}
+local trees={["Small Tree"]=true,["Big Tree"]=true,
+    TreeBig1=true,TreeBig2=true,TreeBig3=true,
+    ["Fairy Small Tree"]=true,FairyTreeBig1=true,FairyTreeBig2=true,FairyTreeBig3=true,
+    ["Snowy Small Tree"]=true,["Corrupted Small Tree"]=true,["Thanksgiving Small Tree"]=true,
+    ThanksgivingTreeBig2=true,JungleTreeBig1=true,JungleTreeBig2=true,JungleTreeSmall1=true}
 local mobs={Bunny=true,Turkey=true,Wolf=true,["Alpha Wolf"]=true,Bear=true,Cultist=true}
 local groups={
     Log="Wood",Sapling="Sapling",Morsel="RawMeat",["Raw Morsel"]="RawMeat",
@@ -206,6 +211,7 @@ local lastHit=setmetatable({},{__mode="k"})
 local lastCollect=setmetatable({},{__mode="k"})
 local lastPlant=setmetatable({},{__mode="k"})
 local queued,queuedAt
+local treeCalls,treeRejected,treeClicks=0,0,0
 local seq=math.floor(os.time()*1000)+math.floor((os.clock()%1)*1000)
 local counters={attack=0,collect=0,plant=0,errors=0}
 local worker
@@ -223,6 +229,26 @@ end
 local function itemPosition(x)
     local main=folder(x,"Main")
     return ctx.Position(main) or ctx.Position(x)
+end
+local function isTree(x) return x and trees[x.Name]==true end
+local function treeDistance(x,r)
+    local trunk=folder(x,"Trunk") or folder(x,"TrunkPart") or folder(x,"Main")
+    local p=ctx.Position(trunk) or ctx.Position(x)
+    if not p then return end
+    -- Measure to the nearest point on a real trunk when available,
+    -- rather than the tall tree model's pivot.
+    if trunk and trunk:IsA("BasePart") then
+        local ok,near=pcall(function()
+            local q=trunk.CFrame:PointToObjectSpace(r.Position)
+            local s=trunk.Size/2
+            return trunk.CFrame:PointToWorldSpace(Vector3.new(
+                math.max(-s.X,math.min(s.X,q.X)),
+                math.max(-s.Y,math.min(s.Y,q.Y)),
+                math.max(-s.Z,math.min(s.Z,q.Z))))
+        end)
+        if ok then p=near end
+    end
+    return (p-r.Position).Magnitude
 end
 local function equipped(allow)
     local inv=folder(player,"Inventory")
@@ -264,25 +290,32 @@ local function bagAndCount(c)
     end
     return sack,#contents:GetChildren(),cap
 end
-local function nearest(container,accept,r,now,last,interval)
+local function nearest(container,accept,r,now,last,interval,metric)
     local best,dist=nil,radius()
     if not container then return end
     for _,x in ipairs(container:GetChildren()) do
         if accept(x) and (not last[x] or now-last[x]>=interval) then
-            local p=itemPosition(x)
-            if p then
-                local d=(p-r.Position).Magnitude
-                if d<=dist then best,dist=x,d end
+            local d
+            if metric then d=metric(x,r) else
+                local p=itemPosition(x); if p then d=(p-r.Position).Magnitude end
             end
+            if d and d<=dist then best,dist=x,d end
         end
     end
     return best
 end
 local function attack(target,weapon,r,now)
-    local p=itemPosition(target)
-    if not p or (p-r.Position).Magnitude>radius() or not weapon then return end
+    local tree=isTree(target)
+    local d
+    if tree then d=treeDistance(target,r) else
+        local p=itemPosition(target); if p then d=(p-r.Position).Magnitude end
+    end
+    if not d or d>radius() or not weapon then
+        if tree then ctx.TreeDebug="TREE: out of range / missing trunk" end
+        return
+    end
     local rf=remote("ToolDamageObject")
-    if not rf then ctx.FarmInfo="Attack remote unavailable"; return end
+    if not rf then ctx.FarmInfo="Attack remote unavailable"; if tree then ctx.TreeDebug="TREE: remote unavailable" end; return end
     lastHit[target]=now
     seq=seq+1
     -- Observed five-argument signature. Request identifier and final flag
@@ -293,6 +326,11 @@ local function attack(target,weapon,r,now)
     counters.attack=counters.attack+1
     if not ok or result==false then counters.errors=counters.errors+1 end
     ctx.FarmInfo="Attack requests "..counters.attack.." | errors/rejections "..counters.errors
+    if tree then
+        treeCalls=treeCalls+1
+        if not ok or result==false then treeRejected=treeRejected+1 end
+        ctx.TreeDebug=string.format("TREE %s %.1f | calls %d | rejects %d | reply %s",target.Name,d,treeCalls,treeRejected,ok and tostring(result):sub(1,50) or "error")
+    end
 end
 local function collect(c,r,now)
     local sack,count,cap=bagAndCount(c)
@@ -336,7 +374,6 @@ local function plant(c,r,now)
     if not ok or result==false then counters.errors=counters.errors+1 end
     ctx.FarmInfo="Plant requests "..counters.plant.." | errors/rejections "..counters.errors
 end
-local function isTree(x) return trees[x.Name]==true end
 local function isMob(x)
     if not mobs[x.Name] then return false end
     local h=x:FindFirstChildOfClass("Humanoid")
@@ -352,14 +389,25 @@ local function step()
     local characters=folder(workspace,"Characters")
     local weapon=equipped(melee)
     local target
-    if weapon and cfg.FastChop and queued then
-        if now-queuedAt<0.8 and queued:IsDescendantOf(workspace) and axes[weapon.Name] then
-            if not lastHit[queued] or now-lastHit[queued]>=0.25 then target=queued end
+    if not cfg.FastChop then queued=nil end
+    if cfg.FastChop and queued then
+        if now-queuedAt>=1.2 or not queued:IsDescendantOf(workspace) then
+            queued=nil; ctx.TreeDebug="FAST: click expired / tree gone"
+        elseif weapon and axes[weapon.Name] and (not lastHit[queued] or now-lastHit[queued]>=0.25) then
+            target=queued; queued=nil
+        elseif not weapon or not axes[weapon.Name] then
+            ctx.TreeDebug="FAST: equip an axe"
         end
-        queued=nil
     end
-    if weapon and not target and cfg.ChopAura and axes[weapon.Name] then
-        target=nearest(foliage,isTree,r,now,lastHit,0.6)
+    if not target and cfg.ChopAura then
+        if not foliage then ctx.TreeDebug="CHOP: foliage unavailable"
+        elseif not weapon or not axes[weapon.Name] then ctx.TreeDebug="CHOP: equip an axe"
+        else
+            target=nearest(foliage,isTree,r,now,lastHit,0.6,treeDistance)
+            if not target and not nearest(foliage,isTree,r,now,lastHit,0,treeDistance) then
+                ctx.TreeDebug="CHOP: no recognized tree in radius "..radius()
+            end
+        end
     end
     if weapon and not target and cfg.KillAura then
         target=nearest(characters,isMob,r,now,lastHit,0.6)
@@ -372,18 +420,50 @@ local function step()
     if cfg.AutoCollect and ctx.Alive then collect(c,r,now) end
 end
 ctx.FarmStep=step
-ctx.Connect(UIS.InputBegan,function(input,processed)
-    if processed or not cfg.FastChop or UIS:GetFocusedTextBox() then return end
-    if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-    local ok,target=pcall(function() return player:GetMouse().Target end)
+local function queueTree(part)
+    if not ctx.Alive or not cfg.FastChop or UIS:GetFocusedTextBox() then return end
     local foliage=folder(folder(workspace,"Map"),"Foliage")
-    if not ok or not foliage then return end
-    while target and target.Parent~=foliage do target=target.Parent end
-    if target and isTree(target) then queued=target; queuedAt=os.clock() end
+    if not foliage then ctx.TreeDebug="FAST: foliage unavailable"; return end
+    local target=part
+    while target and target~=foliage do
+        if isTree(target) and target:IsDescendantOf(foliage) then
+            queued=target; queuedAt=os.clock(); treeClicks=treeClicks+1
+            ctx.TreeDebug="FAST: click "..treeClicks.." | "..target.Name.." queued"
+            return
+        end
+        target=target.Parent
+    end
+    ctx.TreeDebug="FAST: click did not identify a tree"
+end
+ctx.Connect(UIS.InputBegan,function(input,processed)
+    if not cfg.FastChop or UIS:GetFocusedTextBox() then return end
+    if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    if processed then ctx.TreeDebug="FAST: click consumed by UI/game"; return end
+    local ok,part=pcall(function() return player:GetMouse().Target end)
+    if ok then queueTree(part) else ctx.TreeDebug="FAST: mouse target unavailable" end
 end)
+-- On touch-based emulators a world tap may not appear as MouseButton1.
+-- Use the game's world-tap signal only, not taps consumed by the UI.
+if UIS.TouchTapInWorld then
+    ctx.Connect(UIS.TouchTapInWorld,function(point,processed)
+        if processed or not cfg.FastChop or UIS:GetFocusedTextBox() then return end
+        local c=ctx.Character()
+        local camera=workspace.CurrentCamera
+        if not c or not camera then return end
+        local ok,hit=pcall(function()
+            local ray=camera:ScreenPointToRay(point.X,point.Y)
+            local params=RaycastParams.new()
+            params.FilterType=Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances={c}
+            return workspace:Raycast(ray.Origin,ray.Direction*500,params)
+        end)
+        if ok then queueTree(hit and hit.Instance)
+        else ctx.TreeDebug="FAST: world tap target unavailable" end
+    end)
+end
 function ctx.ResetFarm()
     cfg.FastChop=false; cfg.ChopAura=false; cfg.KillAura=false; cfg.AutoCollect=false; cfg.AutoPlant=false
-    queued=nil; ctx.FarmInfo="FARM OFF"
+    queued=nil; ctx.FarmInfo="FARM OFF"; ctx.TreeDebug="TREE OFF"
 end
 function ctx.StopFarm()
     ctx.ResetFarm()
@@ -526,12 +606,15 @@ for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pe
 end
 local farmInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,300),Size=UDim2.fromOffset(330,50),
     TextWrapped=true,TextSize=13,Text="FARM OFF"})
-farmPanel.CanvasSize=UDim2.fromOffset(0,354)
+local treeInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,354),Size=UDim2.fromOffset(330,58),
+    TextWrapped=true,TextSize=13,Text="TREE OFF"})
+farmPanel.CanvasSize=UDim2.fromOffset(0,416)
 local function refresh()
     list.Visible=not farmTab; farmPanel.Visible=farmTab
     for name,b in pairs(farmButtons) do b.Text=name..": "..(ctx.Farm[name] and "ON" or "OFF") end
     for name,b in pairs(groupButtons) do b.Text=name..": "..(ctx.Farm.Filter[name] and "ON" or "OFF") end
     farmInfo.Text=ctx.FarmInfo
+    treeInfo.Text=ctx.TreeDebug
     if farmTab then return end
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
     local rows=kidsTab and ctx.KidCandidates() or candidates(chestTab)
