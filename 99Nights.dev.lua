@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.7"
+local VERSION="1.0.0-dev.8"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -564,10 +564,21 @@ end
 end)()
 MODULES["Kids"]=(function()
 return function(ctx)
-local names={dinokid="Dino Kid",krakenkid="Kraken Kid",squidkid="Squid Kid",koalakid="Koala Kid"}
+local names={
+    dinokid="Dino Kid",krakenkid="Kraken Kid",squidkid="Squid Kid",koalakid="Koala Kid",
+    lostchild="Lost Child 1",lostchild1="Lost Child 1",lostchild2="Lost Child 2",
+    lostchild3="Lost Child 3",lostchild4="Lost Child 4",
+}
 local function label(x)
+    if not x or not x.Name then return nil end
     local key=string.lower(x.Name):gsub("[%s_%-]","")
-    return names[key]
+    if names[key] then return names[key] end
+    if string.find(key,"lostchild",1,true) or string.find(key,"missingchild",1,true) or string.find(key,"kid",1,true) then
+        if not string.find(key,"board",1,true) and not string.find(key,"poster",1,true) and not string.find(key,"sign",1,true) then
+            return x.Name
+        end
+    end
+    return nil
 end
 local function folder(root,name)
     return root and root:FindFirstChild(name)
