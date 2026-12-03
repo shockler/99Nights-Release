@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.5"
+local VERSION="1.0.0-dev.6"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -185,12 +185,12 @@ MODULES["Farm"]=(function()
 return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
-local cfg={FastChop=false,ChopAura=false,KillAura=false,AutoCollect=false,AutoPlant=false,
-    Filter={Wood=true,RawMeat=true,CookedMeat=true,Scrap=true,Fuel=true,Sapling=false,Pelt=false}}
+local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,
+    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false}}
 ctx.Farm=cfg
-ctx.FarmInfo="FARM OFF"
-ctx.TreeDebug="TREE OFF"
-ctx.FarmRadiusText=function() return "15" end
+ctx.FarmInfo="FARM READY"
+ctx.TreeDebug="TREE READY"
+ctx.FarmRadiusText=function() return "100" end
 ctx.FarmCapacityText=function() return "" end
 local axes={["Old Axe"]=true,["Good Axe"]=true,["Strong Axe"]=true,Chainsaw=true}
 local melee={["Old Axe"]=true,["Good Axe"]=true,["Strong Axe"]=true,Chainsaw=true,
@@ -217,9 +217,9 @@ local counters={attack=0,collect=0,plant=0,errors=0}
 local worker
 local function folder(root,name) return root and root:FindFirstChild(name) end
 local function radius()
-    local n=tonumber(ctx.FarmRadiusText()) or 15
-    if n~=n or n==math.huge or n==-math.huge then n=15 end
-    return math.max(5,math.min(30,n))
+    local n=tonumber(ctx.FarmRadiusText()) or 100
+    if n~=n or n==math.huge or n==-math.huge then n=100 end
+    return math.max(5,math.min(150,n))
 end
 local function remote(name)
     local rs=game:GetService("ReplicatedStorage")
@@ -230,7 +230,31 @@ local function itemPosition(x)
     local main=folder(x,"Main")
     return ctx.Position(main) or ctx.Position(x)
 end
-local function isTree(x) return x and trees[x.Name]==true end
+local function isAxe(w)
+    if not w then return false end
+    if axes[w.Name] then return true end
+    local tn=w:GetAttribute("ToolName")
+    if tn=="GenericAxe" or tn=="Chainsaw" then return true end
+    return w:GetAttribute("AxeLevel")~=nil or w:GetAttribute("WeaponResourceDamage")~=nil
+end
+local function isMelee(w)
+    if not w then return false end
+    if melee[w.Name] or isAxe(w) then return true end
+    return w:GetAttribute("WeaponDamage")~=nil
+end
+local function isTree(x,w)
+    if not x or x:GetAttribute("Destroyed")~=nil then return false end
+    local res=x:GetAttribute("Resource")
+    if not (trees[x.Name]==true or res~=nil) then return false end
+    if w then
+        local reqTier=x:GetAttribute("ToolTier")
+        if reqTier then
+            local myTier=w:GetAttribute("AxeLevel") or w:GetAttribute("ToolTier") or 1
+            if myTier<reqTier then return false end
+        end
+    end
+    return true
+end
 local function treeDistance(x,r)
     local trunk=folder(x,"Trunk") or folder(x,"TrunkPart") or folder(x,"Main")
     local p=ctx.Position(trunk) or ctx.Position(x)
@@ -250,14 +274,20 @@ local function treeDistance(x,r)
     end
     return (p-r.Position).Magnitude
 end
-local function equipped(allow)
+local function equipped(checkFn)
+    local c=player.Character
+    local handle=c and folder(c,"ToolHandle")
+    local orig=handle and folder(handle,"OriginalItem")
+    if orig and orig:IsA("ObjectValue") and orig.Value and checkFn(orig.Value) then
+        return orig.Value
+    end
     local inv=folder(player,"Inventory")
     if not inv then return end
     local pg=folder(player,"PlayerGui")
     local ui=folder(pg,"Interface")
     local hot=ui and ui:FindFirstChild("Hotbar",true)
     for _,x in ipairs(inv:GetChildren()) do
-        if allow[x.Name] then
+        if checkFn(x) then
             local b=folder(hot,"Button"..x.Name)
             local stroke=folder(b,"EquippedStroke")
             if (stroke and stroke.Enabled==true) or x:GetAttribute("Equipped")==true
@@ -304,8 +334,27 @@ local function nearest(container,accept,r,now,last,interval,metric)
     end
     return best
 end
+local function nearby(container,accept,r,now,last,interval,metric,limit)
+    local rows={}
+    local maxDist=radius()
+    if not container then return rows end
+    for _,x in ipairs(container:GetChildren()) do
+        if accept(x) and (not last[x] or now-last[x]>=interval) then
+            local d
+            if metric then d=metric(x,r) else
+                local p=itemPosition(x); if p then d=(p-r.Position).Magnitude end
+            end
+            if d and d<=maxDist then table.insert(rows,{target=x,distance=d}) end
+        end
+    end
+    table.sort(rows,function(a,b) return a.distance<b.distance end)
+    local out={}
+    local cap=limit or 6
+    for i=1,math.min(#rows,cap) do out[i]=rows[i].target end
+    return out
+end
 local function attack(target,weapon,r,now)
-    local tree=isTree(target)
+    local tree=isTree(target,weapon)
     local d
     if tree then d=treeDistance(target,r) else
         local p=itemPosition(target); if p then d=(p-r.Position).Magnitude end
@@ -318,18 +367,24 @@ local function attack(target,weapon,r,now)
     if not rf then ctx.FarmInfo="Attack remote unavailable"; if tree then ctx.TreeDebug="TREE: remote unavailable" end; return end
     lastHit[target]=now
     seq=seq+1
-    -- Observed five-argument signature. Request identifier and final flag
-    -- semantics are unverified; do not assert a kill or server acceptance.
+    local finalHit=false
+    if tree then
+        local hp=target:GetAttribute("Health")
+        local dmg=weapon:GetAttribute("WeaponResourceDamage") or 10
+        if type(hp)=="number" and hp<=dmg then finalHit=true end
+    end
     local ok,result=pcall(function()
-        return rf:InvokeServer(target,weapon,tostring(seq).."_"..tostring(player.UserId),r.CFrame,false)
+        return rf:InvokeServer(target,weapon,tostring(seq).."_"..tostring(player.UserId),r.CFrame,finalHit)
     end)
+    local rejected=(not ok) or result==false or (type(result)=="table" and result.Success==false)
     counters.attack=counters.attack+1
-    if not ok or result==false then counters.errors=counters.errors+1 end
+    if rejected then counters.errors=counters.errors+1 end
     ctx.FarmInfo="Attack requests "..counters.attack.." | errors/rejections "..counters.errors
     if tree then
         treeCalls=treeCalls+1
-        if not ok or result==false then treeRejected=treeRejected+1 end
-        ctx.TreeDebug=string.format("TREE %s %.1f | calls %d | rejects %d | reply %s",target.Name,d,treeCalls,treeRejected,ok and tostring(result):sub(1,50) or "error")
+        if rejected then treeRejected=treeRejected+1 end
+        local replyStr=not ok and "error" or (type(result)=="table" and ("Success="..tostring(result.Success)) or tostring(result):sub(1,40))
+        ctx.TreeDebug=string.format("TREE %s %.1f | calls %d | rejects %d | %s",target.Name,d,treeCalls,treeRejected,replyStr)
     end
 end
 local function collect(c,r,now)
@@ -375,7 +430,9 @@ local function plant(c,r,now)
     ctx.FarmInfo="Plant requests "..counters.plant.." | errors/rejections "..counters.errors
 end
 local function isMob(x)
-    if not mobs[x.Name] then return false end
+    if not x or x:GetAttribute("Dead")~=nil then return false end
+    if x.Name~="Chick" and x:GetAttribute("Tamed")~=nil then return false end
+    if not (mobs[x.Name] or (x:FindFirstChild("NPC") and x:HasTag("NPC"))) then return false end
     local h=x:FindFirstChildOfClass("Humanoid")
     return not h or h.Health>0
 end
@@ -387,32 +444,43 @@ local function step()
     local now=os.clock()
     local foliage=folder(folder(workspace,"Map"),"Foliage")
     local characters=folder(workspace,"Characters")
-    local weapon=equipped(melee)
-    local target
+    local weapon=equipped(isMelee)
+    local targets={}
+    local seen={}
+    local function addTarget(t)
+        if t and not seen[t] then seen[t]=true; table.insert(targets,t) end
+    end
     if not cfg.FastChop then queued=nil end
     if cfg.FastChop and queued then
         if now-queuedAt>=1.2 or not queued:IsDescendantOf(workspace) then
             queued=nil; ctx.TreeDebug="FAST: click expired / tree gone"
-        elseif weapon and axes[weapon.Name] and (not lastHit[queued] or now-lastHit[queued]>=0.25) then
-            target=queued; queued=nil
-        elseif not weapon or not axes[weapon.Name] then
+        elseif isAxe(weapon) and (not lastHit[queued] or now-lastHit[queued]>=0.25) then
+            addTarget(queued); queued=nil
+        elseif not isAxe(weapon) then
             ctx.TreeDebug="FAST: equip an axe"
         end
     end
-    if not target and cfg.ChopAura then
+    if cfg.ChopAura then
         if not foliage then ctx.TreeDebug="CHOP: foliage unavailable"
-        elseif not weapon or not axes[weapon.Name] then ctx.TreeDebug="CHOP: equip an axe"
+        elseif not isAxe(weapon) then ctx.TreeDebug="CHOP: equip an axe"
         else
-            target=nearest(foliage,isTree,r,now,lastHit,0.6,treeDistance)
-            if not target and not nearest(foliage,isTree,r,now,lastHit,0,treeDistance) then
+            local function acceptTree(x) return isTree(x,weapon) end
+            local found=nearby(foliage,acceptTree,r,now,lastHit,0.35,treeDistance,6)
+            for _,t in ipairs(found) do addTarget(t) end
+            if #found==0 and not nearest(foliage,acceptTree,r,now,lastHit,0,treeDistance) then
                 ctx.TreeDebug="CHOP: no recognized tree in radius "..radius()
             end
         end
     end
-    if weapon and not target and cfg.KillAura then
-        target=nearest(characters,isMob,r,now,lastHit,0.6)
+    if weapon and cfg.KillAura then
+        local foundMobs=nearby(characters,isMob,r,now,lastHit,0.35,nil,6)
+        for _,m in ipairs(foundMobs) do addTarget(m) end
     end
-    if target then attack(target,weapon,r,now)
+    if #targets>0 then
+        for _,t in ipairs(targets) do
+            lastHit[t]=now
+            task.spawn(attack,t,weapon,r,now)
+        end
     elseif (cfg.ChopAura or cfg.KillAura or cfg.FastChop) and not weapon then
         ctx.FarmInfo="Equip a supported melee tool"
     end
@@ -563,24 +631,27 @@ local function make(class, parent, props)
     x.Parent = parent
     return x
 end
-local panel = make("Frame", gui, {Size=UDim2.fromOffset(370,460),
-    Position=UDim2.new(0,12,0.5,-230), BackgroundColor3=Color3.fromRGB(30,34,40)})
+local panel = make("Frame", gui, {Size=UDim2.fromOffset(370,484),
+    Position=UDim2.new(0,12,0.5,-242), BackgroundColor3=Color3.fromRGB(30,34,40)})
+make("TextLabel",panel,{Position=UDim2.fromOffset(8,4),Size=UDim2.fromOffset(304,22),
+    BackgroundTransparency=1,TextColor3=Color3.fromRGB(220,230,245),TextXAlignment=Enum.TextXAlignment.Left,
+    TextSize=14,Text="99 Nights | v"..tostring(ctx.Version or "dev")})
 local function button(parent, text, x,y,w, fn)
     local b = make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),
         Size=UDim2.fromOffset(w,28), TextSize=13})
     b.Activated:Connect(fn)
     return b
 end
-local status = make("TextLabel",panel,{Position=UDim2.fromOffset(8,365),
+local status = make("TextLabel",panel,{Position=UDim2.fromOffset(8,389),
     Size=UDim2.fromOffset(354,88),TextWrapped=true,TextSize=14,
     BackgroundTransparency=1,TextColor3=Color3.new(1,1,1),Text="Ready: B camp | C chest | R speed | H UI"})
 local function say(s) status.Text=s end
-local speedBox=make("TextBox",panel,{Position=UDim2.fromOffset(8,72),Size=UDim2.fromOffset(170,28),PlaceholderText="Speed: enter a test value",Text="",ClearTextOnFocus=false,TextSize=13})
+local speedBox=make("TextBox",panel,{Position=UDim2.fromOffset(8,96),Size=UDim2.fromOffset(170,28),PlaceholderText="Speed: enter a test value",Text="",ClearTextOnFocus=false,TextSize=13})
 ctx.SpeedText=function() return speedBox.Text end
 ctx.Say=say
-local list=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,144),Size=UDim2.fromOffset(354,214),
+local list=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,168),Size=UDim2.fromOffset(354,214),
     CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=6})
-local farmPanel=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,144),Size=UDim2.fromOffset(354,214),
+local farmPanel=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,168),Size=UDim2.fromOffset(354,214),
     CanvasSize=UDim2.fromOffset(0,290),ScrollBarThickness=6,Visible=false})
 local farmButtons={}
 local groupButtons={}
@@ -591,7 +662,7 @@ for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant"
     end)
 end
 local farmRadius=make("TextBox",farmPanel,{Position=UDim2.fromOffset(0,150),Size=UDim2.fromOffset(164,28),
-    PlaceholderText="Radius (5-30)",Text="15",ClearTextOnFocus=false,TextSize=13})
+    PlaceholderText="Radius (5-150)",Text="100",ClearTextOnFocus=false,TextSize=13})
 local farmCapacity=make("TextBox",farmPanel,{Position=UDim2.fromOffset(166,150),Size=UDim2.fromOffset(164,28),
     PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,TextSize=13})
 ctx.FarmRadiusText=function() return farmRadius.Text end
@@ -650,27 +721,27 @@ local function snapshot()
     print(table.concat(lines,"\n"))
     say("Snapshot printed. Compare BEFORE/AFTER; changes alone do not prove opened state.")
 end
-button(panel,"B Camp",8,8,100,camp)
-button(panel,"C Chest",116,8,100,nextChest)
-button(panel,"R Speed",224,8,90,toggleSpeed)
-button(panel,"Items",8,40,64,function() farmTab=false; kidsTab=false; chestTab=false; refresh() end)
-button(panel,"Chests (?)",76,40,80,function() farmTab=false; kidsTab=false; chestTab=true; refresh() end)
-button(panel,"KIDS",160,40,56,function() farmTab=false; kidsTab=true; chestTab=false; refresh() end)
-button(panel,"FARM",220,40,64,function() farmTab=true; kidsTab=false; refresh() end)
+button(panel,"B Camp",8,32,100,camp)
+button(panel,"C Chest",116,32,100,nextChest)
+button(panel,"R Speed",224,32,138,toggleSpeed)
+button(panel,"Items",8,64,64,function() farmTab=false; kidsTab=false; chestTab=false; refresh() end)
+button(panel,"Chests (?)",76,64,80,function() farmTab=false; kidsTab=false; chestTab=true; refresh() end)
+button(panel,"KIDS",160,64,56,function() farmTab=false; kidsTab=true; chestTab=false; refresh() end)
+button(panel,"FARM",220,64,64,function() farmTab=true; kidsTab=false; refresh() end)
 local filter
-filter=button(panel,"Priority: ON",288,40,74,function()
+filter=button(panel,"Priority: ON",288,64,74,function()
     ctx.ImportantOnly=not ctx.ImportantOnly
     filter.Text=ctx.ImportantOnly and "Priority: ON" or "Priority: OFF"
     refresh()
 end)
-button(panel,"Snapshot chest",186,72,176,snapshot)
-button(panel,"I opened selected chest",8,108,200,function()
+button(panel,"Snapshot chest",186,96,176,snapshot)
+button(panel,"I opened selected chest",8,132,200,function()
     if ctx.Selected then ctx.Confirmed[ctx.Selected]=true; say("Manual confirmation saved for this instance"); ctx.Selected=nil; refresh()
     else say("Select a chest first") end
 end)
-button(panel,"Reset list",216,108,100,function() table.clear(ctx.Confirmed); refresh(); say("Manual marks cleared") end)
-button(panel,"H",318,8,20,function() ctx.ToggleUI() end)
-button(panel,"X",342,8,20,function() ctx.Stop() end)
+button(panel,"Reset list",216,132,100,function() table.clear(ctx.Confirmed); refresh(); say("Manual marks cleared") end)
+button(panel,"H",318,2,20,function() ctx.ToggleUI() end)
+button(panel,"X",342,2,20,function() ctx.Stop() end)
 function ctx.ToggleUI()
     panel.Visible=not (panel.Visible~=false)
 end
