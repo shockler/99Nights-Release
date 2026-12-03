@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.6"
+local VERSION="1.0.0-dev.7"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -23,9 +23,18 @@ local function position(x)
         return x:GetPivot().Position
     end
 end
+local hiddenItems={["Cooked Morsel"]=true,["Cooked Turkey Leg"]=true,["Cooked Steak"]=true}
 local function chest(x)
-    -- Only the two exact names seen in the supplied log.
-    return x.Name=="Item Chest" or x.Name=="Item Chest2"
+    return x and string.find(string.lower(x.Name),"chest",1,true)~=nil
+end
+local function teleportPos(pos,label)
+    local c,_,r=character()
+    if not c or not r or not pos then say("Character or destination unavailable"); return false end
+    c:PivotTo(c:GetPivot()+(pos-r.Position))
+    r.AssemblyLinearVelocity=Vector3.zero
+    r.AssemblyAngularVelocity=Vector3.zero
+    say("Teleported to "..tostring(label or "saved location"))
+    return true
 end
 local function teleport(x)
     local c,h,r=character()
@@ -102,7 +111,7 @@ local function candidates(wantChest)
     for _,x in ipairs(items:GetChildren()) do
         local p=position(x)
         if p and ((wantChest and chest(x) and not ctx.Confirmed[x]) or
-            (not wantChest and not chest(x) and (not ctx.ImportantOnly or ctx.Priority[x.Name]))) then
+            (not wantChest and not chest(x) and not hiddenItems[x.Name] and (not ctx.ImportantOnly or ctx.Priority[x.Name]))) then
             table.insert(rows,{item=x,distance=(p-r.Position).Magnitude})
         end
     end
@@ -112,10 +121,12 @@ end
 local function camp() teleport(resolve({"Map","Campground","MainFire"})) end
 local function nextChest()
     local row=candidates(true)[1]
-    if not row then say("No loaded, unconfirmed chest found"); return end
+    if not row then say("No unvisited chest found"); return end
     if teleport(row.item) then
         ctx.Selected=row.item
-        say("Selected "..ctx.Selected.Name..". Open in game, then confirm manually below.")
+        ctx.Confirmed[row.item]=true
+        say("Teleported to "..row.item.Name.." (marked visited)")
+        if ctx.Refresh then ctx.Refresh() end
     end
 end
 
@@ -123,6 +134,7 @@ ctx.Character=character
 ctx.Position=position
 ctx.IsChest=chest
 ctx.Teleport=teleport
+ctx.TeleportPos=teleportPos
 ctx.Candidates=candidates
 ctx.Camp=camp
 ctx.NextChest=nextChest
@@ -619,129 +631,295 @@ end
 end)()
 MODULES["Interface"]=(function()
 return function(ctx)
+local UIS=game:GetService("UserInputService")
 local gui=ctx.Gui
-local chestTab=false
-local farmTab=false
-local kidsTab=false
+local activeTab="items"
 local candidates,teleport,chest=ctx.Candidates,ctx.Teleport,ctx.IsChest
 local camp,nextChest,toggleSpeed=ctx.Camp,ctx.NextChest,ctx.ToggleSpeed
-local function make(class, parent, props)
-    local x = Instance.new(class)
-    for k,v in pairs(props) do x[k] = v end
-    x.Parent = parent
+
+local C={
+    bg=Color3.fromRGB(20,25,36),
+    header=Color3.fromRGB(28,35,50),
+    card=Color3.fromRGB(32,40,56),
+    input=Color3.fromRGB(26,32,46),
+    text=Color3.fromRGB(240,244,250),
+    muted=Color3.fromRGB(160,174,196),
+    accent=Color3.fromRGB(37,99,235),
+    green=Color3.fromRGB(34,197,94),
+    red=Color3.fromRGB(220,38,38),
+    amber=Color3.fromRGB(245,158,11),
+}
+
+local function make(class,parent,props)
+    local x=Instance.new(class)
+    if x:IsA("GuiObject") then x.BorderSizePixel=0 end
+    for k,v in pairs(props) do x[k]=v end
+    x.Parent=parent
     return x
 end
-local panel = make("Frame", gui, {Size=UDim2.fromOffset(370,484),
-    Position=UDim2.new(0,12,0.5,-242), BackgroundColor3=Color3.fromRGB(30,34,40)})
-make("TextLabel",panel,{Position=UDim2.fromOffset(8,4),Size=UDim2.fromOffset(304,22),
-    BackgroundTransparency=1,TextColor3=Color3.fromRGB(220,230,245),TextXAlignment=Enum.TextXAlignment.Left,
-    TextSize=14,Text="99 Nights | v"..tostring(ctx.Version or "dev")})
-local function button(parent, text, x,y,w, fn)
-    local b = make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),
-        Size=UDim2.fromOffset(w,28), TextSize=13})
-    b.Activated:Connect(fn)
+local function corner(obj,r)
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,r or 6); c.Parent=obj; return c
+end
+local function button(parent,text,x,y,w,h,bg,fn)
+    local b=make("TextButton",parent,{
+        Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h or 28),
+        BackgroundColor3=bg or C.card,TextColor3=C.text,Font=Enum.Font.GothamBold,TextSize=12,AutoButtonColor=true
+    })
+    corner(b,6)
+    if fn then b.Activated:Connect(fn) end
     return b
 end
-local status = make("TextLabel",panel,{Position=UDim2.fromOffset(8,389),
-    Size=UDim2.fromOffset(354,88),TextWrapped=true,TextSize=14,
-    BackgroundTransparency=1,TextColor3=Color3.new(1,1,1),Text="Ready: B camp | C chest | R speed | H UI"})
-local function say(s) status.Text=s end
-local speedBox=make("TextBox",panel,{Position=UDim2.fromOffset(8,96),Size=UDim2.fromOffset(170,28),PlaceholderText="Speed: enter a test value",Text="",ClearTextOnFocus=false,TextSize=13})
+
+local panel=make("Frame",gui,{
+    Size=UDim2.fromOffset(386,506),Position=UDim2.new(0,14,0.5,-253),BackgroundColor3=C.bg
+})
+corner(panel,10)
+
+local titleBar=make("Frame",panel,{
+    Size=UDim2.new(1,0,0,34),BackgroundColor3=C.header
+})
+corner(titleBar,10)
+make("TextLabel",titleBar,{
+    Position=UDim2.fromOffset(12,0),Size=UDim2.new(1,-76,1,0),BackgroundTransparency=1,
+    TextColor3=Color3.fromRGB(250,204,21),TextXAlignment=Enum.TextXAlignment.Left,
+    Font=Enum.Font.GothamBold,TextSize=13,Text="META EPIPHANY  •  99 Nights v"..tostring(ctx.Version or "dev")
+})
+button(titleBar,"H",326,5,24,24,C.card,function() ctx.ToggleUI() end)
+button(titleBar,"X",354,5,24,24,C.red,function() ctx.Stop() end)
+
+-- Draggable title bar
+local dragging,dragStart,startPos
+titleBar.InputBegan:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+        dragging=true; dragStart=input.Position; startPos=panel.Position
+    end
+end)
+ctx.Connect(UIS.InputChanged,function(input)
+    if dragging and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+        local d=input.Position-dragStart
+        panel.Position=UDim2.new(startPos.X.Scale,startPos.X.Offset+d.X,startPos.Y.Scale,startPos.Y.Offset+d.Y)
+    end
+end)
+ctx.Connect(UIS.InputEnded,function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then dragging=false end
+end)
+
+-- Quick action bar
+button(panel,"B Camp",10,42,118,28,C.card,camp)
+button(panel,"C Next Chest",134,42,118,28,C.card,nextChest)
+button(panel,"R Speed",258,42,118,28,C.card,toggleSpeed)
+
+-- Speed input + Priority filter
+local speedBox=make("TextBox",panel,{
+    Position=UDim2.fromOffset(10,76),Size=UDim2.fromOffset(180,28),
+    BackgroundColor3=C.input,TextColor3=C.text,PlaceholderColor3=C.muted,
+    PlaceholderText="Speed (e.g. 32)",Text="",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
+})
+corner(speedBox,6)
 ctx.SpeedText=function() return speedBox.Text end
-ctx.Say=say
-local list=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,168),Size=UDim2.fromOffset(354,214),
-    CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=6})
-local farmPanel=make("ScrollingFrame",panel,{Position=UDim2.fromOffset(8,168),Size=UDim2.fromOffset(354,214),
-    CanvasSize=UDim2.fromOffset(0,290),ScrollBarThickness=6,Visible=false})
+
+local priorityBtn
+priorityBtn=button(panel,"Priority: ON",196,76,90,28,C.green,function()
+    ctx.ImportantOnly=not ctx.ImportantOnly
+    priorityBtn.Text=ctx.ImportantOnly and "Priority: ON" or "Priority: OFF"
+    priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
+    ctx.Refresh()
+end)
+button(panel,"Reset Chests",292,76,84,28,C.card,function()
+    table.clear(ctx.Confirmed); ctx.Refresh(); ctx.Say("Visited chests reset")
+end)
+
+-- 5 Tabs
+local tabButtons={}
+local tabDefs={
+    {id="items",label="Items"},
+    {id="chests",label="Chests"},
+    {id="kids",label="Kids"},
+    {id="farm",label="Farm"},
+    {id="saves",label="Saves"},
+}
+for i,t in ipairs(tabDefs) do
+    local x=10+(i-1)*74
+    tabButtons[t.id]=button(panel,t.label,x,110,70,28,C.card,function()
+        activeTab=t.id; ctx.Refresh()
+    end)
+end
+
+-- Content area
+local list=make("ScrollingFrame",panel,{
+    Position=UDim2.fromOffset(10,146),Size=UDim2.fromOffset(366,294),
+    BackgroundColor3=C.input,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=5
+})
+corner(list,8)
+
+local farmPanel=make("ScrollingFrame",panel,{
+    Position=UDim2.fromOffset(10,146),Size=UDim2.fromOffset(366,294),
+    BackgroundColor3=C.input,CanvasSize=UDim2.fromOffset(0,420),ScrollBarThickness=5,Visible=false
+})
+corner(farmPanel,8)
+
+local savesPanel=make("Frame",panel,{
+    Position=UDim2.fromOffset(10,146),Size=UDim2.fromOffset(366,294),
+    BackgroundColor3=C.input,Visible=false
+})
+corner(savesPanel,8)
+
+local saveNameBox=make("TextBox",savesPanel,{
+    Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(266,30),
+    BackgroundColor3=C.card,TextColor3=C.text,PlaceholderColor3=C.muted,
+    PlaceholderText="Note (vd: Co Good Axe)...",Text="",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
+})
+corner(saveNameBox,6)
+
+local savesList=make("ScrollingFrame",savesPanel,{
+    Position=UDim2.fromOffset(8,46),Size=UDim2.fromOffset(350,240),
+    BackgroundTransparency=1,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=5
+})
+
+button(savesPanel,"SAVE",280,8,78,30,C.green,function()
+    local _,_,r=ctx.Character()
+    if not r then ctx.Say("Character unavailable"); return end
+    local label=saveNameBox.Text
+    if label=="" then label="Pin #"..tostring(#ctx.SavedLocations+1) end
+    table.insert(ctx.SavedLocations,{label=label,pos=r.Position})
+    saveNameBox.Text=""
+    ctx.Say("Saved: "..label)
+    ctx.Refresh()
+end)
+
+-- Farm controls
 local farmButtons={}
 local groupButtons={}
 for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant"}) do
-    farmButtons[name]=button(farmPanel,name..": OFF",0,(i-1)*30,330,function()
+    farmButtons[name]=button(farmPanel,name..": OFF",8,8+(i-1)*32,344,28,C.card,function()
         ctx.Farm[name]=not ctx.Farm[name]
-        farmButtons[name].Text=name..": "..(ctx.Farm[name] and "ON" or "OFF")
+        ctx.Refresh()
     end)
 end
-local farmRadius=make("TextBox",farmPanel,{Position=UDim2.fromOffset(0,150),Size=UDim2.fromOffset(164,28),
-    PlaceholderText="Radius (5-150)",Text="100",ClearTextOnFocus=false,TextSize=13})
-local farmCapacity=make("TextBox",farmPanel,{Position=UDim2.fromOffset(166,150),Size=UDim2.fromOffset(164,28),
-    PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,TextSize=13})
+local farmRadius=make("TextBox",farmPanel,{
+    Position=UDim2.fromOffset(8,170),Size=UDim2.fromOffset(168,28),
+    BackgroundColor3=C.card,TextColor3=C.text,PlaceholderColor3=C.muted,
+    PlaceholderText="Radius (5-150)",Text="100",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
+})
+corner(farmRadius,6)
+local farmCapacity=make("TextBox",farmPanel,{
+    Position=UDim2.fromOffset(184,170),Size=UDim2.fromOffset(168,28),
+    BackgroundColor3=C.card,TextColor3=C.text,PlaceholderColor3=C.muted,
+    PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
+})
+corner(farmCapacity,6)
 ctx.FarmRadiusText=function() return farmRadius.Text end
 ctx.FarmCapacityText=function() return farmCapacity.Text end
+
 for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt"}) do
-    local x=((i-1)%2)*165
-    local y=180+math.floor((i-1)/2)*30
-    groupButtons[name]=button(farmPanel,name,x,y,163,function()
+    local x=8+((i-1)%2)*176
+    local y=206+math.floor((i-1)/2)*32
+    groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
         ctx.Farm.Filter[name]=not ctx.Farm.Filter[name]
-        groupButtons[name].Text=name..": "..(ctx.Farm.Filter[name] and "ON" or "OFF")
+        ctx.Refresh()
     end)
 end
-local farmInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,300),Size=UDim2.fromOffset(330,50),
-    TextWrapped=true,TextSize=13,Text="FARM OFF"})
-local treeInfo=make("TextLabel",farmPanel,{Position=UDim2.fromOffset(0,354),Size=UDim2.fromOffset(330,58),
-    TextWrapped=true,TextSize=13,Text="TREE OFF"})
-farmPanel.CanvasSize=UDim2.fromOffset(0,416)
+
+local farmInfo=make("TextLabel",farmPanel,{
+    Position=UDim2.fromOffset(8,338),Size=UDim2.fromOffset(344,36),
+    BackgroundColor3=C.card,TextColor3=C.text,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="FARM READY"
+})
+corner(farmInfo,6)
+local treeInfo=make("TextLabel",farmPanel,{
+    Position=UDim2.fromOffset(8,380),Size=UDim2.fromOffset(344,44),
+    BackgroundColor3=C.card,TextColor3=C.muted,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="TREE READY"
+})
+corner(treeInfo,6)
+farmPanel.CanvasSize=UDim2.fromOffset(0,432)
+
+-- Status footer
+local status=make("TextLabel",panel,{
+    Position=UDim2.fromOffset(10,446),Size=UDim2.fromOffset(366,52),
+    BackgroundColor3=C.header,TextColor3=C.text,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=12,
+    Text="Ready: B camp | C chest | R speed | H hide"
+})
+corner(status,8)
+local function say(s) status.Text=s end
+ctx.Say=say
+
 local function refresh()
-    list.Visible=not farmTab; farmPanel.Visible=farmTab
-    for name,b in pairs(farmButtons) do b.Text=name..": "..(ctx.Farm[name] and "ON" or "OFF") end
-    for name,b in pairs(groupButtons) do b.Text=name..": "..(ctx.Farm.Filter[name] and "ON" or "OFF") end
+    for id,b in pairs(tabButtons) do
+        b.BackgroundColor3=(activeTab==id) and C.accent or C.card
+    end
+    list.Visible=(activeTab=="items" or activeTab=="chests" or activeTab=="kids")
+    farmPanel.Visible=(activeTab=="farm")
+    savesPanel.Visible=(activeTab=="saves")
+
+    for name,b in pairs(farmButtons) do
+        local on=ctx.Farm[name]==true
+        b.Text=name..": "..(on and "ON" or "OFF")
+        b.BackgroundColor3=on and C.green or C.card
+    end
+    for name,b in pairs(groupButtons) do
+        local on=ctx.Farm.Filter[name]==true
+        b.Text=name..": "..(on and "ON" or "OFF")
+        b.BackgroundColor3=on and C.green or C.card
+    end
     farmInfo.Text=ctx.FarmInfo
     treeInfo.Text=ctx.TreeDebug
-    if farmTab then return end
+
+    if activeTab=="farm" then return end
+
+    if activeTab=="saves" then
+        for _,x in ipairs(savesList:GetChildren()) do x:Destroy() end
+        local _,_,r=ctx.Character()
+        for i,entry in ipairs(ctx.SavedLocations) do
+            local distStr=r and string.format(" | %.0f studs",(entry.pos-r.Position).Magnitude) or ""
+            local row=make("Frame",savesList,{
+                Position=UDim2.fromOffset(0,(i-1)*34),Size=UDim2.fromOffset(344,30),BackgroundColor3=C.card
+            })
+            corner(row,6)
+            make("TextLabel",row,{
+                Position=UDim2.fromOffset(8,0),Size=UDim2.fromOffset(236,30),BackgroundTransparency=1,
+                TextColor3=C.text,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.GothamBold,TextSize=12,
+                TextTruncate=Enum.TextTruncate.AtEnd,Text=entry.label..distStr
+            })
+            button(row,"TP",248,3,56,24,C.accent,function()
+                if ctx.TeleportPos then ctx.TeleportPos(entry.pos,entry.label) end
+            end)
+            button(row,"X",308,3,30,24,C.red,function()
+                table.remove(ctx.SavedLocations,i); ctx.Refresh()
+            end)
+        end
+        savesList.CanvasSize=UDim2.fromOffset(0,#ctx.SavedLocations*34)
+        return
+    end
+
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
-    local rows=kidsTab and ctx.KidCandidates() or candidates(chestTab)
-    if kidsTab and #rows==0 then
-        make("TextLabel",list,{Text="No loaded kid candidates. Upgrade fire/explore, then recheck.",TextWrapped=true,
-            Position=UDim2.fromOffset(0,0),Size=UDim2.fromOffset(338,52),TextSize=13})
-        list.CanvasSize=UDim2.fromOffset(0,52)
+    local rows=activeTab=="kids" and ctx.KidCandidates() or candidates(activeTab=="chests")
+    if activeTab=="kids" and #rows==0 then
+        make("TextLabel",list,{
+            Text="No loaded kid candidates. Upgrade fire/explore, then recheck.",TextWrapped=true,
+            Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(344,48),BackgroundTransparency=1,
+            TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+        })
+        list.CanvasSize=UDim2.fromOffset(0,60)
         return
     end
     for i,row in ipairs(rows) do
         local x=row.item
-        button(list,kidsTab and string.format("%s | %.0f | TP",row.name,row.distance) or string.format("%s | %.0f studs%s",x.Name,row.distance,chestTab and " | ?" or ""),
-            0,(i-1)*30,338,function()
-                if kidsTab then ctx.TeleportKid(x)
-                elseif teleport(x) and chest(x) then ctx.Selected=x end
-            end)
+        local label=activeTab=="kids" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance)
+            or string.format("%s  •  %.0f studs",x.Name,row.distance)
+        button(list,label,6,6+(i-1)*34,348,30,C.card,function()
+            if activeTab=="kids" then
+                ctx.TeleportKid(x)
+            elseif teleport(x) then
+                if chest(x) then
+                    ctx.Selected=x
+                    ctx.Confirmed[x]=true
+                    ctx.Refresh()
+                end
+            end
+        end)
     end
-    list.CanvasSize=UDim2.fromOffset(0,#rows*30)
+    list.CanvasSize=UDim2.fromOffset(0,12+#rows*34)
 end
-local function snapshot()
-    local x=ctx.Selected
-    if not x then say("Select a chest first"); return end
-    local lines={"CHEST SNAPSHOT "..x.Name.." @ "..os.clock(),"Parent="..tostring(x.Parent)}
-    local function add(obj)
-        for k,v in pairs(obj:GetAttributes()) do
-            table.insert(lines,obj:GetFullName().." @"..k.."="..tostring(v))
-        end
-        if obj:IsA("ValueBase") then table.insert(lines,obj:GetFullName().."="..tostring(obj.Value)) end
-        if obj:IsA("ProximityPrompt") then table.insert(lines,obj:GetFullName().." Enabled="..tostring(obj.Enabled)) end
-    end
-    add(x)
-    for _,d in ipairs(x:GetDescendants()) do add(d) end
-    print(table.concat(lines,"\n"))
-    say("Snapshot printed. Compare BEFORE/AFTER; changes alone do not prove opened state.")
-end
-button(panel,"B Camp",8,32,100,camp)
-button(panel,"C Chest",116,32,100,nextChest)
-button(panel,"R Speed",224,32,138,toggleSpeed)
-button(panel,"Items",8,64,64,function() farmTab=false; kidsTab=false; chestTab=false; refresh() end)
-button(panel,"Chests (?)",76,64,80,function() farmTab=false; kidsTab=false; chestTab=true; refresh() end)
-button(panel,"KIDS",160,64,56,function() farmTab=false; kidsTab=true; chestTab=false; refresh() end)
-button(panel,"FARM",220,64,64,function() farmTab=true; kidsTab=false; refresh() end)
-local filter
-filter=button(panel,"Priority: ON",288,64,74,function()
-    ctx.ImportantOnly=not ctx.ImportantOnly
-    filter.Text=ctx.ImportantOnly and "Priority: ON" or "Priority: OFF"
-    refresh()
-end)
-button(panel,"Snapshot chest",186,96,176,snapshot)
-button(panel,"I opened selected chest",8,132,200,function()
-    if ctx.Selected then ctx.Confirmed[ctx.Selected]=true; say("Manual confirmation saved for this instance"); ctx.Selected=nil; refresh()
-    else say("Select a chest first") end
-end)
-button(panel,"Reset list",216,132,100,function() table.clear(ctx.Confirmed); refresh(); say("Manual marks cleared") end)
-button(panel,"H",318,2,20,function() ctx.ToggleUI() end)
-button(panel,"X",342,2,20,function() ctx.Stop() end)
+
 function ctx.ToggleUI()
     panel.Visible=not (panel.Visible~=false)
 end
@@ -785,8 +963,8 @@ local player=players.LocalPlayer
 while not player do task.wait(0.1); player=players.LocalPlayer end
 local pg=player:WaitForChild("PlayerGui")
 local ctx={Alive=true,Ready=false,Version=VERSION,Player=player,Connections={},
-    Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,
-    Priority={["Good Axe"]=true,["Cooked Morsel"]=true,["Cooked Turkey Leg"]=true,["Coal"]=true,["Leather Body"]=true}}
+    Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,SavedLocations={},
+    Priority={["Good Axe"]=true,["Strong Axe"]=true,["Good Sack"]=true,["Giant Sack"]=true,["Coal"]=true,["Leather Body"]=true,["Iron Body"]=true}}
 ctx.Say=function(s) warn(s) end
 ctx.SpeedText=function() return "" end
 function ctx.Connect(signal,fn)
