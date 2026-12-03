@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.8"
+local VERSION="1.0.0-dev.9"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -590,16 +590,26 @@ local function scan()
     local missing=folder(folder(workspace,"Map"),"MissingKids")
     local characters=folder(workspace,"Characters")
     local seen={}
+    local function kidPos(x)
+        local p=ctx.Position(x)
+        if p then return p end
+        if x:IsA("Model") then
+            local ok,cf=pcall(function() return x:GetPivot() end)
+            if ok and typeof(cf)=="CFrame" and cf.Position.Magnitude>1 then
+                return cf.Position
+            end
+        end
+    end
     local function add(x,name,source)
         if seen[x] then return end
-        local p=ctx.Position(x)
+        local p=kidPos(x)
         if not p then return end
         seen[x]=true
-        table.insert(rows,{item=x,name=name,distance=(p-r.Position).Magnitude,source=source})
+        table.insert(rows,{item=x,name=name,pos=p,distance=(p-r.Position).Magnitude,source=source})
     end
     local function visit(x,inherited)
         local name=label(x) or inherited
-        if ctx.Position(x) then
+        if kidPos(x) then
             add(x,name or (x.Name.." (?)"),"MissingKids")
             return
         end
@@ -632,7 +642,17 @@ end
 function ctx.KidCandidates() return scan() end
 function ctx.TeleportKid(target)
     for _,row in ipairs(scan()) do
-        if row.item==target then return ctx.Teleport(target) end
+        if row.item==target then
+            if ctx.Position(target) then
+                return ctx.Teleport(target)
+            elseif row.pos then
+                if workspace.StreamingEnabled then
+                    pcall(function() ctx.Player:RequestStreamAroundAsync(row.pos,2) end)
+                end
+                if ctx.Position(target) then return ctx.Teleport(target) end
+                if ctx.TeleportPos then return ctx.TeleportPos(row.pos+Vector3.new(0,5,0),row.name) end
+            end
+        end
     end
     ctx.Say("Kid candidate unavailable; scan again")
     return false
