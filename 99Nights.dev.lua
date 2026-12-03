@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.9"
+local VERSION="1.0.0-dev.10"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -466,7 +466,7 @@ local function step()
     if cfg.FastChop and queued then
         if now-queuedAt>=1.2 or not queued:IsDescendantOf(workspace) then
             queued=nil; ctx.TreeDebug="FAST: click expired / tree gone"
-        elseif isAxe(weapon) and (not lastHit[queued] or now-lastHit[queued]>=0.25) then
+        elseif isAxe(weapon) and (not lastHit[queued] or now-lastHit[queued]>=0.12) then
             addTarget(queued); queued=nil
         elseif not isAxe(weapon) then
             ctx.TreeDebug="FAST: equip an axe"
@@ -477,7 +477,7 @@ local function step()
         elseif not isAxe(weapon) then ctx.TreeDebug="CHOP: equip an axe"
         else
             local function acceptTree(x) return isTree(x,weapon) end
-            local found=nearby(foliage,acceptTree,r,now,lastHit,0.35,treeDistance,6)
+            local found=nearby(foliage,acceptTree,r,now,lastHit,0.12,treeDistance,10)
             for _,t in ipairs(found) do addTarget(t) end
             if #found==0 and not nearest(foliage,acceptTree,r,now,lastHit,0,treeDistance) then
                 ctx.TreeDebug="CHOP: no recognized tree in radius "..radius()
@@ -485,7 +485,7 @@ local function step()
         end
     end
     if weapon and cfg.KillAura then
-        local foundMobs=nearby(characters,isMob,r,now,lastHit,0.35,nil,6)
+        local foundMobs=nearby(characters,isMob,r,now,lastHit,0.12,nil,10)
         for _,m in ipairs(foundMobs) do addTarget(m) end
     end
     if #targets>0 then
@@ -552,7 +552,7 @@ function ctx.StopFarm()
 end
 worker=task.spawn(function()
     while ctx.Alive do
-        task.wait(0.25)
+        task.wait(0.1)
         if ctx.Alive then
             local ok,err=pcall(step)
             if not ok then ctx.FarmInfo="FARM error: "..tostring(err); ctx.ResetFarm(); ctx.FarmInfo="FARM paused: "..tostring(err) end
