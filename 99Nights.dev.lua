@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.12"
+local VERSION="1.0.0-dev.13"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -569,11 +569,12 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false}
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 
 local cookedFoods={["Cooked Morsel"]=true,["Cooked Steak"]=true,["Cooked Turkey Leg"]=true}
+local rawMeatItems={Morsel=true,["Raw Morsel"]=true,Steak=true,["Raw Steak"]=true,["Turkey Leg"]=true,["Raw Turkey Leg"]=true}
 local fuelItems={Log=true,Coal=true,["Fuel Canister"]=true,["Oil Barrel"]=true}
 local craftItems={
     Log=true,Bolt=true,["Sheet Metal"]=true,["Old Radio"]=true,["Broken Fan"]=true,
@@ -729,13 +730,25 @@ local function stepGatherAndDeliver(c,r,acceptMap,destParts,modeName)
     end
 end
 
+local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
-        task.wait(0.5)
-        if ctx.Alive and (cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear) then
-            if game.PlaceId==126509999114328 then
-                local c,h,r=ctx.Character()
-                if c and h and r then
+        task.wait(0.25)
+        if ctx.Alive and game.PlaceId==126509999114328 then
+            local c,h,r=ctx.Character()
+            if c and h and r then
+                if cfg.AutoEscape then
+                    local hp=h.Health
+                    if lastHp and hp<lastHp-0.5 and (os.clock()-lastEscape)>=1.5 then
+                        lastEscape=os.clock()
+                        ctx.AutoInfo="AutoEscape: attacked! Returning to CampFire"
+                        pcall(ctx.Camp)
+                    end
+                    lastHp=hp
+                else
+                    lastHp=h.Health
+                end
+                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook then
                     local ok,err=pcall(function()
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
@@ -743,17 +756,21 @@ local worker=task.spawn(function()
                             stepGatherAndDeliver(c,r,fuelItems,{"Map","Campground","MainFire"},"AutoCampfire")
                         elseif cfg.AutoCraft then
                             stepGatherAndDeliver(c,r,craftItems,{"Map","Campground","CraftingBench"},"AutoCraft")
+                        elseif cfg.AutoCook then
+                            stepGatherAndDeliver(c,r,rawMeatItems,{"Map","Campground","MainFire"},"AutoCook")
                         end
                     end)
                     if not ok then ctx.AutoInfo="AUTO error: "..tostring(err) end
                 end
+            else
+                lastHp=nil
             end
         end
     end
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
 end
@@ -1063,25 +1080,30 @@ corner(treeInfo,6)
 local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
+    {key="AutoEscape",label="AutoEscape (On Hit)"},
     {key="AutoCampfire",label="AutoCampfire (Wood/Coal)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
+    {key="AutoCook",label="AutoCook (Raw Meat)"},
     {key="AutoGear",label="AutoGear (Bag/Axe)"},
 }
 for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,432+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if def.key=="AutoCampfire" and ctx.Auto.AutoCampfire then ctx.Auto.AutoCraft=false end
-        if def.key=="AutoCraft" and ctx.Auto.AutoCraft then ctx.Auto.AutoCampfire=false end
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook"}) do
+                if other~=def.key then ctx.Auto[other]=false end
+            end
+        end
         ctx.Refresh()
     end)
 end
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,564),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,628),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,608)
+farmPanel.CanvasSize=UDim2.fromOffset(0,672)
 
 -- Status footer
 local status=make("TextLabel",panel,{
