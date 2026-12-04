@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.10"
+local VERSION="1.0.0-dev.11"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -214,10 +214,14 @@ local trees={["Small Tree"]=true,["Big Tree"]=true,
     ThanksgivingTreeBig2=true,JungleTreeBig1=true,JungleTreeBig2=true,JungleTreeSmall1=true}
 local mobs={Bunny=true,Turkey=true,Wolf=true,["Alpha Wolf"]=true,Bear=true,Cultist=true}
 local groups={
-    Log="Wood",Sapling="Sapling",Morsel="RawMeat",["Raw Morsel"]="RawMeat",
-    ["Turkey Leg"]="RawMeat",["Raw Turkey Leg"]="RawMeat",["Raw Steak"]="RawMeat",
+    Log="Wood",Sapling="Sapling",
+    Morsel="RawMeat",["Raw Morsel"]="RawMeat",Steak="RawMeat",["Raw Steak"]="RawMeat",
+    ["Turkey Leg"]="RawMeat",["Raw Turkey Leg"]="RawMeat",
     ["Cooked Morsel"]="CookedMeat",["Cooked Turkey Leg"]="CookedMeat",["Cooked Steak"]="CookedMeat",
-    Bolt="Scrap",["Sheet Metal"]="Scrap",["Old Radio"]="Scrap",Coal="Fuel",["Fuel Canister"]="Fuel",
+    Bolt="Scrap",["Sheet Metal"]="Scrap",["Old Radio"]="Scrap",["Broken Fan"]="Scrap",
+    ["Broken Microwave"]="Scrap",Tyre="Scrap",Tire="Scrap",["Metal Chair"]="Scrap",
+    ["Washing Machine"]="Scrap",["Old Car Engine"]="Scrap",["UFO Junk"]="Scrap",["UFO Component"]="Scrap",
+    Coal="Fuel",["Fuel Canister"]="Fuel",["Oil Barrel"]="Fuel",
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
 local lastCollect=setmetatable({},{__mode="k"})
