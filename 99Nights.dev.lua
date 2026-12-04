@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.13"
+local VERSION="1.0.0-dev.14"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -103,6 +103,13 @@ local function teleport(x)
     say("Moved locally to "..x.Name.."; server acceptance unverified")
     return true
 end
+local function chestRank(name)
+    local l=string.lower(name or "")
+    if string.find(l,"stronghold",1,true) or string.find(l,"diamond",1,true) then return 1 end
+    if string.find(l,"ruby",1,true) or string.find(l,"gold",1,true) or string.find(l,"alien",1,true) then return 2 end
+    if string.find(l,"chest6",1,true) or string.find(l,"chest5",1,true) or string.find(l,"chest4",1,true) or string.find(l,"chest3",1,true) then return 3 end
+    return 4
+end
 local function candidates(wantChest)
     local items=workspace:FindFirstChild("Items")
     local _,_,r=character()
@@ -112,10 +119,13 @@ local function candidates(wantChest)
         local p=position(x)
         if p and ((wantChest and chest(x) and not ctx.Confirmed[x]) or
             (not wantChest and not chest(x) and not hiddenItems[x.Name] and (not ctx.ImportantOnly or ctx.Priority[x.Name]))) then
-            table.insert(rows,{item=x,distance=(p-r.Position).Magnitude})
+            table.insert(rows,{item=x,distance=(p-r.Position).Magnitude,rank=wantChest and chestRank(x.Name) or 4})
         end
     end
-    table.sort(rows,function(a,b) return a.distance<b.distance end)
+    table.sort(rows,function(a,b)
+        if a.rank~=b.rank then return a.rank<b.rank end
+        return a.distance<b.distance
+    end)
     return rows
 end
 local function camp() teleport(resolve({"Map","Campground","MainFire"})) end
@@ -221,6 +231,7 @@ local groups={
     Bolt="Scrap",["Sheet Metal"]="Scrap",["Old Radio"]="Scrap",["Broken Fan"]="Scrap",
     ["Broken Microwave"]="Scrap",Tyre="Scrap",Tire="Scrap",["Metal Chair"]="Scrap",
     ["Washing Machine"]="Scrap",["Old Car Engine"]="Scrap",["UFO Junk"]="Scrap",["UFO Component"]="Scrap",
+    ["Cultist Gem"]="Scrap",
     Coal="Fuel",["Fuel Canister"]="Fuel",["Oil Barrel"]="Fuel",
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
@@ -569,7 +580,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false}
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 
@@ -730,6 +741,47 @@ local function stepGatherAndDeliver(c,r,acceptMap,destParts,modeName)
     end
 end
 
+local function stepAutoLoot(c,r)
+    local target=nearestItem(function(x)
+        local n=x.Name
+        return n=="Diamond" or n=="Coin Stack" or n=="Bandage" or n=="Medkit" or n=="Cultist Gem"
+    end,r)
+    if not target then return false end
+    local n=target.Name
+    if n=="Cultist Gem" then
+        local sack,count,cap=getSack(c)
+        if not sack or count>=cap then return false end
+        local storeRF=remote("RequestBagStoreItem")
+        if not storeRF then return false end
+        if ctx.Teleport(target) then
+            task.wait(0.2)
+            pcall(function()
+                if storeRF:IsA("RemoteFunction") then storeRF:InvokeServer(sack,target)
+                elseif storeRF:IsA("RemoteEvent") then storeRF:FireServer(sack,target) end
+            end)
+            ctx.AutoInfo="AutoLoot: stored Cultist Gem"
+            return true
+        end
+        return false
+    end
+    if ctx.Teleport(target) then
+        task.wait(0.2)
+        if n=="Diamond" then
+            local rf=remote("RequestTakeDiamonds")
+            if rf then pcall(function() if rf:IsA("RemoteEvent") then rf:FireServer(target) else rf:InvokeServer(target) end end) end
+        elseif n=="Coin Stack" then
+            local rf=remote("RequestCollectCoints") or remote("RequestCollectCoins")
+            if rf then pcall(function() if rf:IsA("RemoteEvent") then rf:FireServer(target) else rf:InvokeServer(target) end end) end
+        else
+            local rf=remote("RequestHotbarItem")
+            if rf then pcall(function() if rf:IsA("RemoteFunction") then rf:InvokeServer(target) else rf:FireServer(target) end end) end
+        end
+        ctx.AutoInfo="AutoLoot: collected "..n
+        return true
+    end
+    return false
+end
+
 local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
@@ -748,10 +800,11 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook then
+                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot then
                     local ok,err=pcall(function()
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
+                        if cfg.AutoLoot and stepAutoLoot(c,r) then return end
                         if cfg.AutoCampfire then
                             stepGatherAndDeliver(c,r,fuelItems,{"Map","Campground","MainFire"},"AutoCampfire")
                         elseif cfg.AutoCraft then
@@ -770,7 +823,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
 end
@@ -871,6 +924,36 @@ function ctx.TeleportKid(target)
     end
     ctx.Say("Kid candidate unavailable; scan again")
     return false
+end
+function ctx.ScanKidsMap()
+    local _,_,r=ctx.Character()
+    if not r then ctx.Say("Character unavailable"); return end
+    if not workspace.StreamingEnabled then
+        ctx.Say("Streaming disabled; refreshed Kids list")
+        if ctx.Refresh then ctx.Refresh() end
+        return
+    end
+    ctx.Say("Scanning map chunks for Missing Kids...")
+    task.spawn(function()
+        local center=r.Position
+        local mf=workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Campground") and workspace.Map.Campground:FindFirstChild("MainFire")
+        local mp=mf and ctx.Position(mf)
+        if mp then center=mp end
+        local radii={300,600,900}
+        local angles={0,math.pi/4,math.pi/2,3*math.pi/4,math.pi,5*math.pi/4,3*math.pi/2,7*math.pi/4}
+        for _,rad in ipairs(radii) do
+            for _,ang in ipairs(angles) do
+                if not ctx.Alive then return end
+                local pt=center+Vector3.new(rad*math.cos(ang),10,rad*math.sin(ang))
+                pcall(function() ctx.Player:RequestStreamAroundAsync(pt,0.6) end)
+                task.wait(0.05)
+            end
+        end
+        if ctx.Alive then
+            ctx.Say("Map scan complete; Kids list refreshed")
+            if ctx.Refresh then ctx.Refresh() end
+        end
+    end)
 end
 end
 
@@ -1081,6 +1164,7 @@ local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
+    {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Wood/Coal)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
     {key="AutoCook",label="AutoCook (Raw Meat)"},
@@ -1099,11 +1183,11 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,628),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,660),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,672)
+farmPanel.CanvasSize=UDim2.fromOffset(0,704)
 
 -- Status footer
 local status=make("TextLabel",panel,{
@@ -1175,21 +1259,28 @@ local function refresh()
     end
 
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
+    local yOffset=6
+    if activeTab=="kids" then
+        button(list,"Scan Map (Find Missing Kids)",6,yOffset,348,30,C.accent,function()
+            if ctx.ScanKidsMap then ctx.ScanKidsMap() end
+        end)
+        yOffset=yOffset+36
+    end
     local rows=activeTab=="kids" and ctx.KidCandidates() or candidates(activeTab=="chests")
     if activeTab=="kids" and #rows==0 then
         make("TextLabel",list,{
-            Text="No loaded kid candidates. Upgrade fire/explore, then recheck.",TextWrapped=true,
-            Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(344,48),BackgroundTransparency=1,
+            Text="No loaded kid candidates. Click Scan Map or explore, then recheck.",TextWrapped=true,
+            Position=UDim2.fromOffset(8,yOffset),Size=UDim2.fromOffset(344,48),BackgroundTransparency=1,
             TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
         })
-        list.CanvasSize=UDim2.fromOffset(0,60)
+        list.CanvasSize=UDim2.fromOffset(0,yOffset+54)
         return
     end
     for i,row in ipairs(rows) do
         local x=row.item
         local label=activeTab=="kids" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance)
             or string.format("%s  •  %.0f studs",x.Name,row.distance)
-        button(list,label,6,6+(i-1)*34,348,30,C.card,function()
+        button(list,label,6,yOffset+(i-1)*34,348,30,C.card,function()
             if activeTab=="kids" then
                 ctx.TeleportKid(x)
             elseif teleport(x) then
@@ -1201,7 +1292,7 @@ local function refresh()
             end
         end)
     end
-    list.CanvasSize=UDim2.fromOffset(0,12+#rows*34)
+    list.CanvasSize=UDim2.fromOffset(0,yOffset+6+#rows*34)
 end
 
 function ctx.ToggleUI()
