@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.11"
+local VERSION="1.0.0-dev.12"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -566,6 +566,200 @@ end)
 end
 
 end)()
+MODULES["AutoPlay"]=(function()
+return function(ctx)
+local player=ctx.Player
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false}
+ctx.Auto=cfg
+ctx.AutoInfo="AUTO READY"
+
+local cookedFoods={["Cooked Morsel"]=true,["Cooked Steak"]=true,["Cooked Turkey Leg"]=true}
+local fuelItems={Log=true,Coal=true,["Fuel Canister"]=true,["Oil Barrel"]=true}
+local craftItems={
+    Log=true,Bolt=true,["Sheet Metal"]=true,["Old Radio"]=true,["Broken Fan"]=true,
+    ["Broken Microwave"]=true,Tyre=true,Tire=true,["Metal Chair"]=true,
+    ["Washing Machine"]=true,["Old Car Engine"]=true,["UFO Junk"]=true,["UFO Component"]=true
+}
+local sackTier={["Old Sack"]=1,["Good Sack"]=2,["Giant Sack"]=3}
+local axeTier={["Old Axe"]=1,["Good Axe"]=2,["Strong Axe"]=3,Chainsaw=4}
+
+local function folder(root,name) return root and root:FindFirstChild(name) end
+local function remote(name)
+    local rs=game:GetService("ReplicatedStorage")
+    return folder(folder(rs,"RemoteEvents"),name)
+end
+local function getSack(c)
+    local inv=folder(player,"Inventory")
+    local contents=folder(player,"ItemBag")
+    if not inv or not contents then return end
+    local sack,bestTier=nil,0
+    for _,x in ipairs(inv:GetChildren()) do
+        local t=sackTier[x.Name]
+        if t and t>bestTier then sack,bestTier=x,t end
+    end
+    if not sack then return end
+    local cap=tonumber(ctx.FarmCapacityText and ctx.FarmCapacityText())
+    if not cap or cap~=cap or cap<1 or cap>100 then
+        cap=tonumber(sack:GetAttribute("Capacity"))
+        if not cap or cap<1 or cap>100 then
+            cap=sack.Name=="Giant Sack" and 25 or (sack.Name=="Good Sack" and 15 or 5)
+        end
+    end
+    return sack,#contents:GetChildren(),cap,contents
+end
+local function currentBestTier(tierMap)
+    local inv=folder(player,"Inventory")
+    local best=0
+    if not inv then return best end
+    for _,x in ipairs(inv:GetChildren()) do
+        local t=tierMap[x.Name]
+        if t and t>best then best=t end
+    end
+    return best
+end
+local function nearestItem(accept,r)
+    local items=folder(workspace,"Items")
+    if not items or not r then return end
+    local best,bestDist=nil,math.huge
+    for _,x in ipairs(items:GetChildren()) do
+        if accept(x) then
+            local p=ctx.Position(folder(x,"Main")) or ctx.Position(x)
+            if p then
+                local d=(p-r.Position).Magnitude
+                if d<bestDist then best,bestDist=x,d end
+            end
+        end
+    end
+    return best,bestDist
+end
+local function dropAllBagItems(sack,contents)
+    local dropRF=remote("RequestBagDropItem")
+    if not dropRF or not sack or not contents then return false end
+    for _,item in ipairs(contents:GetChildren()) do
+        if not ctx.Alive then break end
+        pcall(function()
+            if dropRF:IsA("RemoteFunction") then dropRF:InvokeServer(sack,item,true)
+            elseif dropRF:IsA("RemoteEvent") then dropRF:FireServer(sack,item,true) end
+        end)
+        task.wait(0.12)
+    end
+    return true
+end
+
+local function stepAutoEat(r)
+    local hunger=player:GetAttribute("Hunger")
+    local maxH=player:GetAttribute("MaxHunger") or 200
+    if type(hunger)~="number" or hunger>maxH*0.5 then return false end
+    local food=nearestItem(function(x) return cookedFoods[x.Name]==true end,r)
+    if not food then ctx.AutoInfo="AutoEat: no cooked meat found"; return false end
+    local rf=remote("RequestConsumeItem")
+    if not rf then ctx.AutoInfo="AutoEat: remote unavailable"; return false end
+    local p=ctx.Position(food)
+    if p and (p-r.Position).Magnitude>15 then ctx.Teleport(food); task.wait(0.2) end
+    pcall(function()
+        if rf:IsA("RemoteFunction") then rf:InvokeServer(food)
+        elseif rf:IsA("RemoteEvent") then rf:FireServer(food) end
+    end)
+    ctx.AutoInfo=string.format("AutoEat: ate %s (Hunger %.0f/%.0f)",food.Name,hunger,maxH)
+    return true
+end
+
+local function stepAutoGear(r)
+    local mySack=currentBestTier(sackTier)
+    local myAxe=currentBestTier(axeTier)
+    local target=nearestItem(function(x)
+        return (sackTier[x.Name] and sackTier[x.Name]>mySack)
+            or (axeTier[x.Name] and axeTier[x.Name]>myAxe)
+    end,r)
+    if not target then return false end
+    local rf=remote("RequestHotbarItem")
+    if not rf then return false end
+    if ctx.Teleport(target) then
+        task.wait(0.25)
+        pcall(function()
+            if rf:IsA("RemoteFunction") then rf:InvokeServer(target)
+            elseif rf:IsA("RemoteEvent") then rf:FireServer(target) end
+        end)
+        ctx.AutoInfo="AutoGear: picked up "..target.Name
+        return true
+    end
+    return false
+end
+
+local function stepGatherAndDeliver(c,r,acceptMap,destParts,modeName)
+    local sack,count,cap,contents=getSack(c)
+    if not sack then ctx.AutoInfo=modeName..": bag unavailable"; return end
+    local storeRF=remote("RequestBagStoreItem")
+    if not storeRF then ctx.AutoInfo=modeName..": store remote unavailable"; return end
+
+    if count>=cap then
+        local dest=workspace
+        for _,name in ipairs(destParts) do dest=dest and dest:FindFirstChild(name) end
+        if not dest then ctx.AutoInfo=modeName..": destination not found"; return end
+        ctx.AutoInfo=modeName..": delivering "..count.."/"..cap
+        if ctx.Teleport(dest) then
+            task.wait(0.35)
+            dropAllBagItems(sack,contents)
+        end
+        return
+    end
+
+    local target=nearestItem(function(x) return acceptMap[x.Name]==true end,r)
+    if not target then
+        if count>0 then
+            local dest=workspace
+            for _,name in ipairs(destParts) do dest=dest and dest:FindFirstChild(name) end
+            if dest and ctx.Teleport(dest) then
+                task.wait(0.35)
+                dropAllBagItems(sack,contents)
+            end
+        else
+            ctx.AutoInfo=modeName..": no items in map"
+        end
+        return
+    end
+
+    ctx.AutoInfo=string.format("%s: collecting %s (%d/%d)",modeName,target.Name,count,cap)
+    if ctx.Teleport(target) then
+        task.wait(0.2)
+        pcall(function()
+            if storeRF:IsA("RemoteFunction") then storeRF:InvokeServer(sack,target)
+            elseif storeRF:IsA("RemoteEvent") then storeRF:FireServer(sack,target) end
+        end)
+    end
+end
+
+local worker=task.spawn(function()
+    while ctx.Alive do
+        task.wait(0.5)
+        if ctx.Alive and (cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear) then
+            if game.PlaceId==126509999114328 then
+                local c,h,r=ctx.Character()
+                if c and h and r then
+                    local ok,err=pcall(function()
+                        if cfg.AutoEat and stepAutoEat(r) then return end
+                        if cfg.AutoGear and stepAutoGear(r) then return end
+                        if cfg.AutoCampfire then
+                            stepGatherAndDeliver(c,r,fuelItems,{"Map","Campground","MainFire"},"AutoCampfire")
+                        elseif cfg.AutoCraft then
+                            stepGatherAndDeliver(c,r,craftItems,{"Map","Campground","CraftingBench"},"AutoCraft")
+                        end
+                    end)
+                    if not ok then ctx.AutoInfo="AUTO error: "..tostring(err) end
+                end
+            end
+        end
+    end
+end)
+
+function ctx.StopAuto()
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false
+    if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
+    worker=nil
+end
+end
+
+end)()
 MODULES["Kids"]=(function()
 return function(ctx)
 local names={
@@ -865,7 +1059,29 @@ local treeInfo=make("TextLabel",farmPanel,{
     BackgroundColor3=C.card,TextColor3=C.muted,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="TREE READY"
 })
 corner(treeInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,432)
+
+local autoButtons={}
+local autoDefs={
+    {key="AutoEat",label="AutoEat (<=50%)"},
+    {key="AutoCampfire",label="AutoCampfire (Wood/Coal)"},
+    {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
+    {key="AutoGear",label="AutoGear (Bag/Axe)"},
+}
+for i,def in ipairs(autoDefs) do
+    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,432+(i-1)*32,344,28,C.card,function()
+        if not ctx.Auto then return end
+        ctx.Auto[def.key]=not ctx.Auto[def.key]
+        if def.key=="AutoCampfire" and ctx.Auto.AutoCampfire then ctx.Auto.AutoCraft=false end
+        if def.key=="AutoCraft" and ctx.Auto.AutoCraft then ctx.Auto.AutoCampfire=false end
+        ctx.Refresh()
+    end)
+end
+local autoInfo=make("TextLabel",farmPanel,{
+    Position=UDim2.fromOffset(8,564),Size=UDim2.fromOffset(344,36),
+    BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
+})
+corner(autoInfo,6)
+farmPanel.CanvasSize=UDim2.fromOffset(0,608)
 
 -- Status footer
 local status=make("TextLabel",panel,{
@@ -897,6 +1113,17 @@ local function refresh()
     end
     farmInfo.Text=ctx.FarmInfo
     treeInfo.Text=ctx.TreeDebug
+    if ctx.Auto then
+        for _,def in ipairs(autoDefs) do
+            local b=autoButtons[def.key]
+            local on=ctx.Auto[def.key]==true
+            if b then
+                b.Text=def.label..": "..(on and "ON" or "OFF")
+                b.BackgroundColor3=on and C.green or C.card
+            end
+        end
+        autoInfo.Text=ctx.AutoInfo or "AUTO READY"
+    end
 
     if activeTab=="farm" then return end
 
@@ -986,7 +1213,7 @@ end)
 end
 
 end)()
-local MODULE_ORDER={"World","Speed","Farm","Kids","Interface","Controls"}
+local MODULE_ORDER={"World","Speed","Farm","AutoPlay","Kids","Interface","Controls"}
 local env=(type(getgenv)=="function" and getgenv()) or shared
 assert(type(env)=="table","Executor environment unavailable")
 assert(game.GameId==7326934954 or ((not game.GameId or game.GameId==0) and game.PlaceId==126509999114328),"Wrong game")
@@ -1011,6 +1238,7 @@ function ctx.Stop()
     if ctx.Worker and coroutine.running()~=ctx.Worker then task.cancel(ctx.Worker) end
     if ctx.StopSpeed then ctx.StopSpeed() end
     if ctx.StopFarm then ctx.StopFarm() end
+    if ctx.StopAuto then ctx.StopAuto() end
     for _,c in ipairs(ctx.Connections) do c:Disconnect() end
     ctx.Connections={}
     if ctx.Gui then ctx.Gui:Destroy() end
