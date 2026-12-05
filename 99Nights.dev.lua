@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.17"
+local VERSION="1.0.0-dev.18"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -150,12 +150,79 @@ local function nextChest()
     end
 end
 
+local landmarkKeywords={
+    {kw="stronghold",rank=1},{kw="cultistking",rank=1},{kw="cultist king",rank=1},
+    {kw="workshop",rank=1},{kw="anvil",rank=1},
+    {kw="temple",rank=2},{kw="volcan",rank=2},{kw="mothership",rank=2},{kw="ufo",rank=2},
+    {kw="maze",rank=2},{kw="frog",rank=2},{kw="cavern",rank=2},{kw="trader",rank=2},
+    {kw="fairy",rank=3},{kw="outpost",rank=3},{kw="tower",rank=3},{kw="cabin",rank=3},
+}
+local function landmarkRank(name)
+    local l=string.lower(name or "")
+    for _,k in ipairs(landmarkKeywords) do
+        if string.find(l,k.kw,1,true) then return k.rank end
+    end
+    return 4
+end
+local function landmarkPos(x)
+    local p=position(x)
+    if p then return p end
+    if x:IsA("Model") then
+        local ok,cf=pcall(function() return x:GetPivot() end)
+        if ok and typeof(cf)=="CFrame" and cf.Position.Magnitude>1 then return cf.Position end
+    end
+end
+local function landmarkCandidates()
+    local _,_,r=character()
+    local rows={}
+    if not r then return rows end
+    local seen={}
+    local function add(x)
+        if not x or seen[x] or not (x:IsA("Model") or x:IsA("BasePart")) then return end
+        local p=landmarkPos(x)
+        if not p then return end
+        seen[x]=true
+        table.insert(rows,{item=x,name=x.Name,pos=p,distance=(p-r.Position).Magnitude,rank=landmarkRank(x.Name)})
+    end
+    local landmarks=resolve({"Map","Landmarks"})
+    if landmarks then
+        for _,x in ipairs(landmarks:GetChildren()) do add(x) end
+    end
+    local map=workspace:FindFirstChild("Map")
+    if map then
+        for _,x in ipairs(map:GetChildren()) do
+            if x.Name~="Foliage" and x.Name~="Landmarks" and landmarkRank(x.Name)<=3 then
+                add(x)
+            end
+        end
+    end
+    table.sort(rows,function(a,b)
+        if a.rank~=b.rank then return a.rank<b.rank end
+        return a.distance<b.distance
+    end)
+    return rows
+end
+local function teleportLandmark(row)
+    if not row or not row.item then return false end
+    if position(row.item) then return teleport(row.item) end
+    if row.pos then
+        if workspace.StreamingEnabled then
+            pcall(function() player:RequestStreamAroundAsync(row.pos,2) end)
+        end
+        if position(row.item) then return teleport(row.item) end
+        return teleportPos(row.pos+Vector3.new(0,6,0),row.name)
+    end
+    return false
+end
+
 ctx.Character=character
 ctx.Position=position
 ctx.IsChest=chest
 ctx.Teleport=teleport
 ctx.TeleportPos=teleportPos
 ctx.Candidates=candidates
+ctx.LandmarkCandidates=landmarkCandidates
+ctx.TeleportLandmark=teleportLandmark
 ctx.Camp=camp
 ctx.NextChest=nextChest
 end
@@ -242,6 +309,7 @@ local groups={
     ["Broken Microwave"]="Scrap",Tyre="Scrap",Tire="Scrap",["Metal Chair"]="Scrap",
     ["Washing Machine"]="Scrap",["Old Car Engine"]="Scrap",["UFO Junk"]="Scrap",["UFO Component"]="Scrap",
     ["Cultist Gem"]="Scrap",["Gem Fragment"]="Scrap",["Gem of the Forest Fragment"]="Scrap",
+    ["Gold Shard"]="Scrap",["Meteor Shard"]="Scrap",["Obsidiron Shard"]="Scrap",
     Coal="Fuel",["Fuel Canister"]="Fuel",["Oil Barrel"]="Fuel",
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
@@ -774,12 +842,14 @@ end
 local function stepAutoLoot(c,r)
     local target=nearestItem(function(x)
         local n=x.Name
+        local l=string.lower(n)
         return n=="Diamond" or n=="Coin Stack" or n=="Bandage" or n=="Medkit"
-            or n=="Cultist Gem" or n=="Gem Fragment" or string.find(string.lower(n),"gem",1,true)~=nil
+            or string.find(l,"gem",1,true)~=nil or string.find(l,"shard",1,true)~=nil
     end,r)
     if not target then return false end
     local n=target.Name
-    if n=="Cultist Gem" or n=="Gem Fragment" or string.find(string.lower(n),"gem",1,true)~=nil then
+    local l=string.lower(n)
+    if string.find(l,"gem",1,true)~=nil or string.find(l,"shard",1,true)~=nil then
         local sack,count,cap=getSack(c)
         if not sack or count>=cap then return false end
         local storeRF=remote("RequestBagStoreItem")
@@ -1091,18 +1161,19 @@ button(panel,"Reset Chests",292,76,84,28,C.card,function()
     table.clear(ctx.Confirmed); ctx.Refresh(); ctx.Say("Visited chests reset")
 end)
 
--- 5 Tabs
+-- 6 Tabs
 local tabButtons={}
 local tabDefs={
     {id="items",label="Items"},
     {id="chests",label="Chests"},
     {id="kids",label="Kids"},
+    {id="map",label="Map"},
     {id="farm",label="Farm"},
     {id="saves",label="Saves"},
 }
 for i,t in ipairs(tabDefs) do
-    local x=10+(i-1)*74
-    tabButtons[t.id]=button(panel,t.label,x,110,70,28,C.card,function()
+    local x=10+(i-1)*62
+    tabButtons[t.id]=button(panel,t.label,x,110,58,28,C.card,function()
         activeTab=t.id; ctx.Refresh()
     end)
 end
@@ -1249,7 +1320,7 @@ local function refresh()
     for id,b in pairs(tabButtons) do
         b.BackgroundColor3=(activeTab==id) and C.accent or C.card
     end
-    list.Visible=(activeTab=="items" or activeTab=="chests" or activeTab=="kids")
+    list.Visible=(activeTab=="items" or activeTab=="chests" or activeTab=="kids" or activeTab=="map")
     farmPanel.Visible=(activeTab=="farm")
     savesPanel.Visible=(activeTab=="saves")
 
@@ -1308,16 +1379,19 @@ local function refresh()
 
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
     local yOffset=6
-    if activeTab=="kids" then
-        button(list,"Scan Map (Find Missing Kids)",6,yOffset,348,30,C.accent,function()
+    if activeTab=="kids" or activeTab=="map" then
+        local scanLabel=activeTab=="kids" and "Scan Map (Find Missing Kids)" or "Scan Map (Find Landmarks)"
+        button(list,scanLabel,6,yOffset,348,30,C.accent,function()
             if ctx.ScanKidsMap then ctx.ScanKidsMap() end
         end)
         yOffset=yOffset+36
     end
-    local rows=activeTab=="kids" and ctx.KidCandidates() or candidates(activeTab=="chests")
-    if activeTab=="kids" and #rows==0 then
+    local rows=activeTab=="kids" and ctx.KidCandidates()
+        or (activeTab=="map" and (ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}))
+        or candidates(activeTab=="chests")
+    if (activeTab=="kids" or activeTab=="map") and #rows==0 then
         make("TextLabel",list,{
-            Text="No loaded kid candidates. Click Scan Map or explore, then recheck.",TextWrapped=true,
+            Text="No loaded entries yet. Click Scan Map or explore, then recheck.",TextWrapped=true,
             Position=UDim2.fromOffset(8,yOffset),Size=UDim2.fromOffset(344,48),BackgroundTransparency=1,
             TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
         })
@@ -1327,10 +1401,11 @@ local function refresh()
     for i,row in ipairs(rows) do
         local x=row.item
         local label=activeTab=="kids" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance)
-            or (activeTab=="chests" and row.tag and string.format("[%s] %s  •  %.0f studs",row.tag,x.Name,row.distance)
-            or string.format("%s  •  %.0f studs",x.Name,row.distance))
+            or (activeTab=="map" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance))
+            or (activeTab=="chests" and row.tag and string.format("[%s] %s  •  %.0f studs",row.tag,x.Name,row.distance))
+            or string.format("%s  •  %.0f studs",x.Name,row.distance)
         local rowBg=C.card
-        if activeTab=="chests" and row.rank then
+        if (activeTab=="chests" or activeTab=="map") and row.rank then
             if row.rank==1 then rowBg=Color3.fromRGB(29,78,216)
             elseif row.rank==2 then rowBg=Color3.fromRGB(161,98,7)
             elseif row.rank==3 then rowBg=Color3.fromRGB(88,28,135) end
@@ -1338,6 +1413,8 @@ local function refresh()
         button(list,label,6,yOffset+(i-1)*34,348,30,rowBg,function()
             if activeTab=="kids" then
                 ctx.TeleportKid(x)
+            elseif activeTab=="map" then
+                if ctx.TeleportLandmark then ctx.TeleportLandmark(row) end
             elseif teleport(x) then
                 if chest(x) then
                     ctx.Selected=x
