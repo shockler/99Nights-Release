@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.18"
+local VERSION="1.0.0-dev.19"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -660,7 +660,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false}
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 
@@ -883,6 +883,29 @@ local function stepAutoLoot(c,r)
     return false
 end
 
+local function stepAutoChest()
+    local rows=ctx.Candidates and ctx.Candidates(true) or {}
+    local row=rows[1]
+    if not row or not row.item then ctx.AutoInfo="AutoChest: no unvisited chests"; return false end
+    local chestObj=row.item
+    local rf=remote("RequestOpenItemChest")
+    if not rf then ctx.AutoInfo="AutoChest: remote unavailable"; return false end
+    ctx.AutoInfo="AutoChest: opening "..chestObj.Name
+    if ctx.Teleport(chestObj) then
+        task.wait(0.25)
+        pcall(function()
+            if rf:IsA("RemoteEvent") then rf:FireServer(chestObj)
+            elseif rf:IsA("RemoteFunction") then rf:InvokeServer(chestObj) end
+        end)
+        ctx.Confirmed[chestObj]=true
+        if ctx.Refresh then ctx.Refresh() end
+        task.wait(0.6)
+        return true
+    end
+    ctx.Confirmed[chestObj]=true
+    return false
+end
+
 local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
@@ -901,11 +924,12 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot then
+                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest then
                     local ok,err=pcall(function()
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
                         if cfg.AutoLoot and stepAutoLoot(c,r) then return end
+                        if cfg.AutoChest and stepAutoChest() then return end
                         if cfg.AutoCampfire then
                             stepGatherAndDeliver(c,r,fuelItems,{"Map","Campground","MainFire"},"AutoCampfire")
                         elseif cfg.AutoCraft then
@@ -924,7 +948,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
 end
@@ -1280,6 +1304,7 @@ local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
+    {key="AutoChest",label="AutoChest (Open All)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Wood/Coal)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
@@ -1300,11 +1325,11 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,660),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,692),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,704)
+farmPanel.CanvasSize=UDim2.fromOffset(0,736)
 
 -- Status footer
 local status=make("TextLabel",panel,{
