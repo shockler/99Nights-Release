@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.14"
+local VERSION="1.0.0-dev.15"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -231,7 +231,7 @@ local groups={
     Bolt="Scrap",["Sheet Metal"]="Scrap",["Old Radio"]="Scrap",["Broken Fan"]="Scrap",
     ["Broken Microwave"]="Scrap",Tyre="Scrap",Tire="Scrap",["Metal Chair"]="Scrap",
     ["Washing Machine"]="Scrap",["Old Car Engine"]="Scrap",["UFO Junk"]="Scrap",["UFO Component"]="Scrap",
-    ["Cultist Gem"]="Scrap",
+    ["Cultist Gem"]="Scrap",["Gem Fragment"]="Scrap",["Gem of the Forest Fragment"]="Scrap",
     Coal="Fuel",["Fuel Canister"]="Fuel",["Oil Barrel"]="Fuel",
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
@@ -479,11 +479,13 @@ local function step()
     end
     if not cfg.FastChop then queued=nil end
     if cfg.FastChop and queued then
-        if now-queuedAt>=1.2 or not queued:IsDescendantOf(workspace) then
-            queued=nil; ctx.TreeDebug="FAST: click expired / tree gone"
-        elseif isAxe(weapon) and (not lastHit[queued] or now-lastHit[queued]>=0.12) then
-            addTarget(queued); queued=nil
-        elseif not isAxe(weapon) then
+        if now-queuedAt>=4 or not queued:IsDescendantOf(workspace) or queued:GetAttribute("Destroyed")~=nil then
+            queued=nil; ctx.TreeDebug="FAST: tree felled / expired"
+        elseif isAxe(weapon) then
+            for _=1,3 do
+                task.spawn(attack,queued,weapon,r,now)
+            end
+        else
             ctx.TreeDebug="FAST: equip an axe"
         end
     end
@@ -644,11 +646,29 @@ local function nearestItem(accept,r)
     end
     return best,bestDist
 end
-local function dropAllBagItems(sack,contents)
+local function dropAllBagItems(c,r,dest,sack,contents)
     local dropRF=remote("RequestBagDropItem")
     if not dropRF or not sack or not contents then return false end
+    local destPos=dest and ctx.Position(dest)
+    if destPos and c and r then
+        local dir=Vector3.new(r.Position.X-destPos.X,0,r.Position.Z-destPos.Z)
+        if dir.Magnitude<0.1 then dir=Vector3.new(0,0,1) else dir=dir.Unit end
+        local standPos=destPos+dir*4+Vector3.new(0,3,0)
+        pcall(function()
+            c:PivotTo(CFrame.lookAt(standPos,Vector3.new(destPos.X,standPos.Y,destPos.Z)))
+            r.AssemblyLinearVelocity=Vector3.zero
+            r.AssemblyAngularVelocity=Vector3.zero
+        end)
+        task.wait(0.15)
+    end
     for _,item in ipairs(contents:GetChildren()) do
         if not ctx.Alive then break end
+        if destPos and c and r then
+            local standPos=r.Position
+            pcall(function()
+                c:PivotTo(CFrame.lookAt(standPos,Vector3.new(destPos.X,standPos.Y,destPos.Z)))
+            end)
+        end
         pcall(function()
             if dropRF:IsA("RemoteFunction") then dropRF:InvokeServer(sack,item,true)
             elseif dropRF:IsA("RemoteEvent") then dropRF:FireServer(sack,item,true) end
@@ -710,8 +730,8 @@ local function stepGatherAndDeliver(c,r,acceptMap,destParts,modeName)
         if not dest then ctx.AutoInfo=modeName..": destination not found"; return end
         ctx.AutoInfo=modeName..": delivering "..count.."/"..cap
         if ctx.Teleport(dest) then
-            task.wait(0.35)
-            dropAllBagItems(sack,contents)
+            task.wait(0.25)
+            dropAllBagItems(c,r,dest,sack,contents)
         end
         return
     end
@@ -722,8 +742,8 @@ local function stepGatherAndDeliver(c,r,acceptMap,destParts,modeName)
             local dest=workspace
             for _,name in ipairs(destParts) do dest=dest and dest:FindFirstChild(name) end
             if dest and ctx.Teleport(dest) then
-                task.wait(0.35)
-                dropAllBagItems(sack,contents)
+                task.wait(0.25)
+                dropAllBagItems(c,r,dest,sack,contents)
             end
         else
             ctx.AutoInfo=modeName..": no items in map"
@@ -744,11 +764,12 @@ end
 local function stepAutoLoot(c,r)
     local target=nearestItem(function(x)
         local n=x.Name
-        return n=="Diamond" or n=="Coin Stack" or n=="Bandage" or n=="Medkit" or n=="Cultist Gem"
+        return n=="Diamond" or n=="Coin Stack" or n=="Bandage" or n=="Medkit"
+            or n=="Cultist Gem" or n=="Gem Fragment" or string.find(string.lower(n),"gem",1,true)~=nil
     end,r)
     if not target then return false end
     local n=target.Name
-    if n=="Cultist Gem" then
+    if n=="Cultist Gem" or n=="Gem Fragment" or string.find(string.lower(n),"gem",1,true)~=nil then
         local sack,count,cap=getSack(c)
         if not sack or count>=cap then return false end
         local storeRF=remote("RequestBagStoreItem")
@@ -759,7 +780,7 @@ local function stepAutoLoot(c,r)
                 if storeRF:IsA("RemoteFunction") then storeRF:InvokeServer(sack,target)
                 elseif storeRF:IsA("RemoteEvent") then storeRF:FireServer(sack,target) end
             end)
-            ctx.AutoInfo="AutoLoot: stored Cultist Gem"
+            ctx.AutoInfo="AutoLoot: stored "..n
             return true
         end
         return false
