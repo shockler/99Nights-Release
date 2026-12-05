@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.15"
+local VERSION="1.0.0-dev.16"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -103,12 +103,20 @@ local function teleport(x)
     say("Moved locally to "..x.Name.."; server acceptance unverified")
     return true
 end
-local function chestRank(name)
+local function chestInfo(name)
     local l=string.lower(name or "")
-    if string.find(l,"stronghold",1,true) or string.find(l,"diamond",1,true) then return 1 end
-    if string.find(l,"ruby",1,true) or string.find(l,"gold",1,true) or string.find(l,"alien",1,true) then return 2 end
-    if string.find(l,"chest6",1,true) or string.find(l,"chest5",1,true) or string.find(l,"chest4",1,true) or string.find(l,"chest3",1,true) then return 3 end
-    return 4
+    if string.find(l,"stronghold",1,true) or string.find(l,"diamond",1,true) then return 1,"DIAMOND" end
+    if string.find(l,"ruby",1,true) or string.find(l,"strong chest",1,true) or string.find(l,"corrupt",1,true) then return 1,"RUBY" end
+    if string.find(l,"gold",1,true) then return 2,"GOLD" end
+    if string.find(l,"obsidiron",1,true) or string.find(l,"alien",1,true) or string.find(l,"vampire",1,true)
+        or string.find(l,"frog",1,true) or string.find(l,"jungle",1,true) or string.find(l,"spooky",1,true)
+        or string.find(l,"lid",1,true) then return 2,"EXCLUS" end
+    if string.find(l,"infernal",1,true) or string.find(l,"volcan",1,true) or string.find(l,"vine",1,true)
+        or string.find(l,"ice",1,true) or string.find(l,"cold",1,true) or string.find(l,"stone",1,true) then return 3,"BIOME" end
+    if string.find(l,"legend",1,true) or string.find(l,"chest6",1,true) or string.find(l,"chest5",1,true) then return 3,"LEGEND" end
+    if string.find(l,"iron",1,true) or string.find(l,"chest4",1,true) or string.find(l,"chest3",1,true) then return 4,"IRON" end
+    if string.find(l,"good",1,true) or string.find(l,"chest2",1,true) then return 5,"GOOD" end
+    return 6,"COMMON"
 end
 local function candidates(wantChest)
     local items=workspace:FindFirstChild("Items")
@@ -119,7 +127,9 @@ local function candidates(wantChest)
         local p=position(x)
         if p and ((wantChest and chest(x) and not ctx.Confirmed[x]) or
             (not wantChest and not chest(x) and not hiddenItems[x.Name] and (not ctx.ImportantOnly or ctx.Priority[x.Name]))) then
-            table.insert(rows,{item=x,distance=(p-r.Position).Magnitude,rank=wantChest and chestRank(x.Name) or 4})
+            local rk,tag=6,nil
+            if wantChest then rk,tag=chestInfo(x.Name) end
+            table.insert(rows,{item=x,distance=(p-r.Position).Magnitude,rank=rk,tag=tag})
         end
     end
     table.sort(rows,function(a,b)
@@ -1300,8 +1310,15 @@ local function refresh()
     for i,row in ipairs(rows) do
         local x=row.item
         local label=activeTab=="kids" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance)
-            or string.format("%s  •  %.0f studs",x.Name,row.distance)
-        button(list,label,6,yOffset+(i-1)*34,348,30,C.card,function()
+            or (activeTab=="chests" and row.tag and string.format("[%s] %s  •  %.0f studs",row.tag,x.Name,row.distance)
+            or string.format("%s  •  %.0f studs",x.Name,row.distance))
+        local rowBg=C.card
+        if activeTab=="chests" and row.rank then
+            if row.rank==1 then rowBg=Color3.fromRGB(29,78,216)
+            elseif row.rank==2 then rowBg=Color3.fromRGB(161,98,7)
+            elseif row.rank==3 then rowBg=Color3.fromRGB(88,28,135) end
+        end
+        button(list,label,6,yOffset+(i-1)*34,348,30,rowBg,function()
             if activeTab=="kids" then
                 ctx.TeleportKid(x)
             elseif teleport(x) then
