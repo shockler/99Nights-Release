@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.16"
+local VERSION="1.0.0-dev.17"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1076,6 +1076,7 @@ local speedBox=make("TextBox",panel,{
     PlaceholderText="Speed (e.g. 32)",Text="",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
 })
 corner(speedBox,6)
+speedBox.FocusLost:Connect(function() if ctx.SaveProfile then ctx.SaveProfile() end end)
 ctx.SpeedText=function() return speedBox.Text end
 
 local priorityBtn
@@ -1083,6 +1084,7 @@ priorityBtn=button(panel,"Priority: ON",196,76,90,28,C.green,function()
     ctx.ImportantOnly=not ctx.ImportantOnly
     priorityBtn.Text=ctx.ImportantOnly and "Priority: ON" or "Priority: OFF"
     priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
+    if ctx.SaveProfile then ctx.SaveProfile() end
     ctx.Refresh()
 end)
 button(panel,"Reset Chests",292,76,84,28,C.card,function()
@@ -1143,6 +1145,7 @@ button(savesPanel,"SAVE",280,8,78,30,C.green,function()
     if label=="" then label="Pin #"..tostring(#ctx.SavedLocations+1) end
     table.insert(ctx.SavedLocations,{label=label,pos=r.Position})
     saveNameBox.Text=""
+    if ctx.SaveProfile then ctx.SaveProfile() end
     ctx.Say("Saved: "..label)
     ctx.Refresh()
 end)
@@ -1153,6 +1156,7 @@ local groupButtons={}
 for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant"}) do
     farmButtons[name]=button(farmPanel,name..": OFF",8,8+(i-1)*32,344,28,C.card,function()
         ctx.Farm[name]=not ctx.Farm[name]
+        if ctx.SaveProfile then ctx.SaveProfile() end
         ctx.Refresh()
     end)
 end
@@ -1162,20 +1166,30 @@ local farmRadius=make("TextBox",farmPanel,{
     PlaceholderText="Radius (5-150)",Text="100",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
 })
 corner(farmRadius,6)
+farmRadius.FocusLost:Connect(function() if ctx.SaveProfile then ctx.SaveProfile() end end)
 local farmCapacity=make("TextBox",farmPanel,{
     Position=UDim2.fromOffset(184,170),Size=UDim2.fromOffset(168,28),
     BackgroundColor3=C.card,TextColor3=C.text,PlaceholderColor3=C.muted,
     PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
 })
 corner(farmCapacity,6)
+farmCapacity.FocusLost:Connect(function() if ctx.SaveProfile then ctx.SaveProfile() end end)
 ctx.FarmRadiusText=function() return farmRadius.Text end
 ctx.FarmCapacityText=function() return farmCapacity.Text end
+function ctx.ApplyProfileInputs(data)
+    if type(data.SpeedText)=="string" then speedBox.Text=data.SpeedText end
+    if type(data.RadiusText)=="string" and data.RadiusText~="" then farmRadius.Text=data.RadiusText end
+    if type(data.CapacityText)=="string" then farmCapacity.Text=data.CapacityText end
+    priorityBtn.Text=ctx.ImportantOnly and "Priority: ON" or "Priority: OFF"
+    priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
+end
 
 for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt"}) do
     local x=8+((i-1)%2)*176
     local y=206+math.floor((i-1)/2)*32
     groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
         ctx.Farm.Filter[name]=not ctx.Farm.Filter[name]
+        if ctx.SaveProfile then ctx.SaveProfile() end
         ctx.Refresh()
     end)
 end
@@ -1210,6 +1224,7 @@ for i,def in ipairs(autoDefs) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
+        if ctx.SaveProfile then ctx.SaveProfile() end
         ctx.Refresh()
     end)
 end
@@ -1282,7 +1297,9 @@ local function refresh()
                 if ctx.TeleportPos then ctx.TeleportPos(entry.pos,entry.label) end
             end)
             button(row,"X",308,3,30,24,C.red,function()
-                table.remove(ctx.SavedLocations,i); ctx.Refresh()
+                table.remove(ctx.SavedLocations,i)
+                if ctx.SaveProfile then ctx.SaveProfile() end
+                ctx.Refresh()
             end)
         end
         savesList.CanvasSize=UDim2.fromOffset(0,#ctx.SavedLocations*34)
@@ -1395,11 +1412,62 @@ function ctx.Stop()
     if ctx.Gui then ctx.Gui:Destroy() end
 end
 env.MetaEpiphany99NightsRuntime=ctx
+local Http=game:GetService("HttpService")
+local profileFile="MetaEpiphany_99Nights_Profile_"..tostring(player.UserId)..".json"
+function ctx.SaveProfile()
+    if type(writefile)~="function" then return false end
+    local pins={}
+    for _,e in ipairs(ctx.SavedLocations) do
+        if e and e.pos then
+            table.insert(pins,{label=e.label,x=e.pos.X,y=e.pos.Y,z=e.pos.Z})
+        end
+    end
+    local data={
+        schema=1,
+        ImportantOnly=ctx.ImportantOnly,
+        SpeedText=ctx.SpeedText and ctx.SpeedText() or "",
+        RadiusText=ctx.FarmRadiusText and ctx.FarmRadiusText() or "100",
+        CapacityText=ctx.FarmCapacityText and ctx.FarmCapacityText() or "",
+        Farm=ctx.Farm,
+        Auto=ctx.Auto,
+        SavedLocations=pins,
+    }
+    return pcall(function() writefile(profileFile,Http:JSONEncode(data)) end)
+end
+function ctx.LoadProfile()
+    if type(readfile)~="function" then return false end
+    local ok,raw=pcall(readfile,profileFile)
+    if not ok or type(raw)~="string" or raw=="" then return false end
+    local ok2,data=pcall(function() return Http:JSONDecode(raw) end)
+    if not ok2 or type(data)~="table" or data.schema~=1 then return false end
+    if type(data.ImportantOnly)=="boolean" then ctx.ImportantOnly=data.ImportantOnly end
+    if type(data.Farm)=="table" and ctx.Farm then
+        for k,v in pairs(data.Farm) do
+            if k=="Filter" and type(v)=="table" and ctx.Farm.Filter then
+                for fk,fv in pairs(v) do if type(fv)=="boolean" then ctx.Farm.Filter[fk]=fv end end
+            elseif type(v)=="boolean" then ctx.Farm[k]=v end
+        end
+    end
+    if type(data.Auto)=="table" and ctx.Auto then
+        for k,v in pairs(data.Auto) do if type(v)=="boolean" then ctx.Auto[k]=v end end
+    end
+    if type(data.SavedLocations)=="table" then
+        table.clear(ctx.SavedLocations)
+        for _,e in ipairs(data.SavedLocations) do
+            if type(e)=="table" and type(e.x)=="number" and type(e.y)=="number" and type(e.z)=="number" then
+                table.insert(ctx.SavedLocations,{label=tostring(e.label or "Pin"),pos=Vector3.new(e.x,e.y,e.z)})
+            end
+        end
+    end
+    if ctx.ApplyProfileInputs then ctx.ApplyProfileInputs(data) end
+    return true
+end
 local ok,err=xpcall(function()
     ctx.Gui=Instance.new("ScreenGui")
     ctx.Gui.Name="MetaEpiphany99NightsUI"; ctx.Gui.ResetOnSpawn=false; ctx.Gui.Parent=pg
     ctx.Connect(ctx.Gui.Destroying,ctx.Stop)
     for _,name in ipairs(MODULE_ORDER) do MODULES[name](ctx) end
+    if ctx.LoadProfile() and ctx.Refresh then ctx.Refresh(); ctx.Say("Profile loaded ("..#ctx.SavedLocations.." saved pins)") end
     ctx.Ready=true
 end,debug.traceback)
 if not ok then ctx.Stop(); error(err) end
