@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.19"
+local VERSION="1.0.0-dev.20"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -204,15 +204,16 @@ local function landmarkCandidates()
 end
 local function teleportLandmark(row)
     if not row or not row.item then return false end
-    if position(row.item) then return teleport(row.item) end
-    if row.pos then
-        if workspace.StreamingEnabled then
-            pcall(function() player:RequestStreamAroundAsync(row.pos,2) end)
-        end
-        if position(row.item) then return teleport(row.item) end
-        return teleportPos(row.pos+Vector3.new(0,6,0),row.name)
+    local p=landmarkPos(row.item) or row.pos
+    if not p then say("Landmark position unavailable"); return false end
+    local _,_,r=character()
+    if workspace.StreamingEnabled and r and (p-r.Position).Magnitude>80 then
+        pcall(function() player:RequestStreamAroundAsync(p,1.5) end)
     end
-    return false
+    local door=row.item:FindFirstChild("Entrance",true) or row.item:FindFirstChild("Door",true)
+    local dp=door and position(door)
+    local targetPos=dp and (dp+Vector3.new(0,6,0)) or (p+Vector3.new(0,15,0))
+    return teleportPos(targetPos,row.name)
 end
 
 ctx.Character=character
