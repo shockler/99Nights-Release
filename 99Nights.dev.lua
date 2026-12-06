@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.22"
+local VERSION="1.0.0-dev.23"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -245,6 +245,27 @@ local function instantOpenChest()
     return true
 end
 
+local function findPlayerBody(p)
+    local c=p.Character
+    if c and c:IsDescendantOf(workspace) then
+        local pos=landmarkPos(c)
+        if pos then return c,pos,false end
+    end
+    for _,folderName in ipairs({"Characters","Items"}) do
+        local f=workspace:FindFirstChild(folderName)
+        if f then
+            for _,x in ipairs(f:GetChildren()) do
+                if x:IsA("Model") then
+                    local uid=x:GetAttribute("UserId") or x:GetAttribute("PlayerId") or x:GetAttribute("Owner")
+                    if uid==p.UserId or x.Name==p.Name or string.find(x.Name,p.Name,1,true) then
+                        local pos=landmarkPos(x)
+                        if pos then return x,pos,true end
+                    end
+                end
+            end
+        end
+    end
+end
 local function playerCandidates()
     local Players=game:GetService("Players")
     local _,_,r=character()
@@ -252,13 +273,14 @@ local function playerCandidates()
     if not r then return rows end
     for _,p in ipairs(Players:GetPlayers()) do
         if p~=player then
-            local c=p.Character
-            local pos=c and landmarkPos(c)
-            if pos then
-                local h=c:FindFirstChildOfClass("Humanoid")
-                local dead=(c:GetAttribute("Dead")~=nil) or (h~=nil and h.Health<=0)
+            local body,pos,fromCorpse=findPlayerBody(p)
+            if body and pos then
+                local h=body:FindFirstChildOfClass("Humanoid")
+                local dead=fromCorpse or (body:GetAttribute("Dead")~=nil) or (p:GetAttribute("Dead")~=nil)
+                    or (body:GetAttribute("Downed")~=nil) or (h~=nil and h.Health<=0)
                 table.insert(rows,{
                     item=p,
+                    body=body,
                     name=p.DisplayName~=p.Name and (p.DisplayName.." (@"..p.Name..")") or p.Name,
                     pos=pos,
                     distance=(pos-r.Position).Magnitude,
@@ -275,8 +297,8 @@ local function playerCandidates()
 end
 local function teleportPlayer(row)
     if not row or not row.item then return false end
-    local c=row.item.Character
-    local p=(c and landmarkPos(c)) or row.pos
+    local body,p=findPlayerBody(row.item)
+    p=p or row.pos
     if not p then say("Player position unavailable"); return false end
     local _,_,r=character()
     if workspace.StreamingEnabled and r and (p-r.Position).Magnitude>80 then
