@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.20"
+local VERSION="1.0.0-dev.21"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -216,6 +216,35 @@ local function teleportLandmark(row)
     return teleportPos(targetPos,row.name)
 end
 
+local function instantOpenChest()
+    local _,_,r=character()
+    local items=workspace:FindFirstChild("Items")
+    if not r or not items then say("Character or Items unavailable"); return false end
+    local best,bestDist=nil,35
+    for _,x in ipairs(items:GetChildren()) do
+        if chest(x) then
+            local p=position(x)
+            if p then
+                local d=(p-r.Position).Magnitude
+                if d<=bestDist then best,bestDist=x,d end
+            end
+        end
+    end
+    if not best then say("No chest within 35 studs"); return false end
+    local rs=game:GetService("ReplicatedStorage")
+    local re=rs:FindFirstChild("RemoteEvents")
+    local rf=re and re:FindFirstChild("RequestOpenItemChest")
+    if not rf then say("Open chest remote unavailable"); return false end
+    pcall(function()
+        if rf:IsA("RemoteEvent") then rf:FireServer(best)
+        elseif rf:IsA("RemoteFunction") then rf:InvokeServer(best) end
+    end)
+    ctx.Confirmed[best]=true
+    if ctx.Refresh then ctx.Refresh() end
+    say("Instant opened: "..best.Name)
+    return true
+end
+
 ctx.Character=character
 ctx.Position=position
 ctx.IsChest=chest
@@ -224,6 +253,7 @@ ctx.TeleportPos=teleportPos
 ctx.Candidates=candidates
 ctx.LandmarkCandidates=landmarkCandidates
 ctx.TeleportLandmark=teleportLandmark
+ctx.InstantOpenChest=instantOpenChest
 ctx.Camp=camp
 ctx.NextChest=nextChest
 end
@@ -1336,7 +1366,7 @@ farmPanel.CanvasSize=UDim2.fromOffset(0,736)
 local status=make("TextLabel",panel,{
     Position=UDim2.fromOffset(10,446),Size=UDim2.fromOffset(366,52),
     BackgroundColor3=C.header,TextColor3=C.text,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=12,
-    Text="Ready: B camp | C chest | R speed | H hide"
+    Text="Ready: B camp | C chest | T open | R speed | H hide"
 })
 corner(status,8)
 local function say(s) status.Text=s end
@@ -1469,6 +1499,7 @@ ctx.Connect(UIS.InputBegan,function(input,processed)
     if processed or UIS:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.B then ctx.Camp()
     elseif input.KeyCode==Enum.KeyCode.C then ctx.NextChest()
+    elseif input.KeyCode==Enum.KeyCode.T then if ctx.InstantOpenChest then ctx.InstantOpenChest() end
     elseif input.KeyCode==Enum.KeyCode.R then ctx.ToggleSpeed()
     elseif input.KeyCode==Enum.KeyCode.H then ctx.ToggleUI() end
 end)
