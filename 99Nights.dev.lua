@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.21"
+local VERSION="1.0.0-dev.22"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -245,6 +245,46 @@ local function instantOpenChest()
     return true
 end
 
+local function playerCandidates()
+    local Players=game:GetService("Players")
+    local _,_,r=character()
+    local rows={}
+    if not r then return rows end
+    for _,p in ipairs(Players:GetPlayers()) do
+        if p~=player then
+            local c=p.Character
+            local pos=c and landmarkPos(c)
+            if pos then
+                local h=c:FindFirstChildOfClass("Humanoid")
+                local dead=(c:GetAttribute("Dead")~=nil) or (h~=nil and h.Health<=0)
+                table.insert(rows,{
+                    item=p,
+                    name=p.DisplayName~=p.Name and (p.DisplayName.." (@"..p.Name..")") or p.Name,
+                    pos=pos,
+                    distance=(pos-r.Position).Magnitude,
+                    dead=dead,
+                })
+            end
+        end
+    end
+    table.sort(rows,function(a,b)
+        if a.dead~=b.dead then return a.dead end
+        return a.distance<b.distance
+    end)
+    return rows
+end
+local function teleportPlayer(row)
+    if not row or not row.item then return false end
+    local c=row.item.Character
+    local p=(c and landmarkPos(c)) or row.pos
+    if not p then say("Player position unavailable"); return false end
+    local _,_,r=character()
+    if workspace.StreamingEnabled and r and (p-r.Position).Magnitude>80 then
+        pcall(function() player:RequestStreamAroundAsync(p,1.5) end)
+    end
+    return teleportPos(p+Vector3.new(0,4,0),row.name)
+end
+
 ctx.Character=character
 ctx.Position=position
 ctx.IsChest=chest
@@ -254,6 +294,8 @@ ctx.Candidates=candidates
 ctx.LandmarkCandidates=landmarkCandidates
 ctx.TeleportLandmark=teleportLandmark
 ctx.InstantOpenChest=instantOpenChest
+ctx.PlayerCandidates=playerCandidates
+ctx.TeleportPlayer=teleportPlayer
 ctx.Camp=camp
 ctx.NextChest=nextChest
 end
@@ -1216,19 +1258,20 @@ button(panel,"Reset Chests",292,76,84,28,C.card,function()
     table.clear(ctx.Confirmed); ctx.Refresh(); ctx.Say("Visited chests reset")
 end)
 
--- 6 Tabs
+-- 7 Tabs
 local tabButtons={}
 local tabDefs={
     {id="items",label="Items"},
     {id="chests",label="Chests"},
     {id="kids",label="Kids"},
     {id="map",label="Map"},
+    {id="players",label="Plrs"},
     {id="farm",label="Farm"},
     {id="saves",label="Saves"},
 }
 for i,t in ipairs(tabDefs) do
-    local x=10+(i-1)*62
-    tabButtons[t.id]=button(panel,t.label,x,110,58,28,C.card,function()
+    local x=10+(i-1)*53
+    tabButtons[t.id]=button(panel,t.label,x,110,49,28,C.card,function()
         activeTab=t.id; ctx.Refresh()
     end)
 end
@@ -1376,7 +1419,7 @@ local function refresh()
     for id,b in pairs(tabButtons) do
         b.BackgroundColor3=(activeTab==id) and C.accent or C.card
     end
-    list.Visible=(activeTab=="items" or activeTab=="chests" or activeTab=="kids" or activeTab=="map")
+    list.Visible=(activeTab=="items" or activeTab=="chests" or activeTab=="kids" or activeTab=="map" or activeTab=="players")
     farmPanel.Visible=(activeTab=="farm")
     savesPanel.Visible=(activeTab=="saves")
 
@@ -1444,10 +1487,11 @@ local function refresh()
     end
     local rows=activeTab=="kids" and ctx.KidCandidates()
         or (activeTab=="map" and (ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}))
+        or (activeTab=="players" and (ctx.PlayerCandidates and ctx.PlayerCandidates() or {}))
         or candidates(activeTab=="chests")
-    if (activeTab=="kids" or activeTab=="map") and #rows==0 then
+    if (activeTab=="kids" or activeTab=="map" or activeTab=="players") and #rows==0 then
         make("TextLabel",list,{
-            Text="No loaded entries yet. Click Scan Map or explore, then recheck.",TextWrapped=true,
+            Text=activeTab=="players" and "No other players in server." or "No loaded entries yet. Click Scan Map or explore, then recheck.",TextWrapped=true,
             Position=UDim2.fromOffset(8,yOffset),Size=UDim2.fromOffset(344,48),BackgroundTransparency=1,
             TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
         })
@@ -1458,10 +1502,13 @@ local function refresh()
         local x=row.item
         local label=activeTab=="kids" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance)
             or (activeTab=="map" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance))
+            or (activeTab=="players" and string.format("%s%s  •  %.0f studs  •  TP",row.dead and "[DEAD] " or "",row.name,row.distance))
             or (activeTab=="chests" and row.tag and string.format("[%s] %s  •  %.0f studs",row.tag,x.Name,row.distance))
             or string.format("%s  •  %.0f studs",x.Name,row.distance)
         local rowBg=C.card
-        if (activeTab=="chests" or activeTab=="map") and row.rank then
+        if activeTab=="players" and row.dead then
+            rowBg=C.red
+        elseif (activeTab=="chests" or activeTab=="map") and row.rank then
             if row.rank==1 then rowBg=Color3.fromRGB(29,78,216)
             elseif row.rank==2 then rowBg=Color3.fromRGB(161,98,7)
             elseif row.rank==3 then rowBg=Color3.fromRGB(88,28,135) end
@@ -1471,6 +1518,8 @@ local function refresh()
                 ctx.TeleportKid(x)
             elseif activeTab=="map" then
                 if ctx.TeleportLandmark then ctx.TeleportLandmark(row) end
+            elseif activeTab=="players" then
+                if ctx.TeleportPlayer then ctx.TeleportPlayer(row) end
             elseif teleport(x) then
                 if chest(x) then
                     ctx.Selected=x
