@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.24"
+local VERSION="1.0.0-dev.25"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -380,7 +380,7 @@ return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
 local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,
-    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false}}
+    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM READY"
 ctx.TreeDebug="TREE READY"
@@ -403,8 +403,9 @@ local groups={
     Bolt="Scrap",["Sheet Metal"]="Scrap",["Old Radio"]="Scrap",["Broken Fan"]="Scrap",
     ["Broken Microwave"]="Scrap",Tyre="Scrap",Tire="Scrap",["Metal Chair"]="Scrap",
     ["Washing Machine"]="Scrap",["Old Car Engine"]="Scrap",["UFO Junk"]="Scrap",["UFO Component"]="Scrap",
-    ["Cultist Gem"]="Scrap",["Gem Fragment"]="Scrap",["Gem of the Forest Fragment"]="Scrap",
-    ["Gold Shard"]="Scrap",["Meteor Shard"]="Scrap",["Obsidiron Shard"]="Scrap",
+    ["Cultist Gem"]="Rare",["Gem Fragment"]="Rare",["Gem of the Forest Fragment"]="Rare",
+    ["Gold Shard"]="Rare",["Meteor Shard"]="Rare",["Obsidiron Shard"]="Rare",
+    Diamond="Rare",["Coin Stack"]="Rare",Bandage="Rare",Medkit="Rare",
     Coal="Fuel",["Fuel Canister"]="Fuel",["Oil Barrel"]="Fuel",
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
@@ -588,22 +589,50 @@ local function attack(target,weapon,r,now)
     end
 end
 local function collect(c,r,now)
-    local sack,count,cap=bagAndCount(c)
-    if not sack then ctx.FarmInfo="Collect: bag unavailable"; return end
-    if not cap then ctx.FarmInfo="Collect: enter bag capacity"; return end
-    if count>=cap then ctx.FarmInfo="Bag full "..count.."/"..cap; return end
     local items=folder(workspace,"Items")
+    if not items then return end
+    local sack,count,cap=bagAndCount(c)
+    local bagReady=(sack~=nil and cap~=nil and count<cap)
+    local function itemGroup(x)
+        local g=groups[x.Name]
+        if g then return g end
+        local l=string.lower(x.Name)
+        if string.find(l,"gem",1,true) or string.find(l,"shard",1,true) then return "Rare" end
+    end
+    local function isDirectPickup(name)
+        return name=="Diamond" or name=="Coin Stack" or name=="Bandage" or name=="Medkit"
+    end
     local target=nearest(items,function(x)
-        local group=groups[x.Name]; return group and cfg.Filter[group] and not (cfg.AutoPlant and group=="Sapling")
+        local group=itemGroup(x)
+        if not group or not cfg.Filter[group] or (cfg.AutoPlant and group=="Sapling") then return false end
+        if isDirectPickup(x.Name) then return true end
+        return bagReady
     end,r,now,lastCollect,1.2)
-    if not target then return end
-    local rf=remote("RequestBagStoreItem")
-    if not rf then ctx.FarmInfo="Collect remote unavailable"; return end
+    if not target then
+        if sack and cap and count>=cap then ctx.FarmInfo="Bag full "..count.."/"..cap end
+        return
+    end
     lastCollect[target]=now
-    local ok,result=pcall(function() return rf:InvokeServer(sack,target) end)
+    local rs=game:GetService("ReplicatedStorage")
+    local re=folder(rs,"RemoteEvents")
+    local ok,result=false,nil
+    if target.Name=="Diamond" then
+        local rf=folder(re,"RequestTakeDiamonds")
+        if rf then ok,result=pcall(function() return rf:IsA("RemoteEvent") and rf:FireServer(target) or rf:InvokeServer(target) end) end
+    elseif target.Name=="Coin Stack" then
+        local rf=folder(re,"RequestCollectCoints") or folder(re,"RequestCollectCoins")
+        if rf then ok,result=pcall(function() return rf:IsA("RemoteEvent") and rf:FireServer(target) or rf:InvokeServer(target) end) end
+    elseif target.Name=="Bandage" or target.Name=="Medkit" then
+        local rf=folder(re,"RequestHotbarItem")
+        if rf then ok,result=pcall(function() return rf:IsA("RemoteFunction") and rf:InvokeServer(target) or rf:FireServer(target) end) end
+    else
+        local rf=remote("RequestBagStoreItem")
+        if not rf then ctx.FarmInfo="Collect remote unavailable"; return end
+        ok,result=pcall(function() return rf:InvokeServer(sack,target) end)
+    end
     counters.collect=counters.collect+1
     if not ok or result==false then counters.errors=counters.errors+1 end
-    ctx.FarmInfo="Collect requests "..counters.collect.." | bag "..count.."/"..cap.." | errors/rejections "..counters.errors
+    ctx.FarmInfo="Collect requests "..counters.collect.." | bag "..tostring(count or 0).."/"..tostring(cap or "?").." | errors/rejections "..counters.errors
 end
 local function plant(c,r,now)
     local items=folder(workspace,"Items")
@@ -1375,7 +1404,7 @@ function ctx.ApplyProfileInputs(data)
     priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
 end
 
-for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt"}) do
+for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare"}) do
     local x=8+((i-1)%2)*176
     local y=206+math.floor((i-1)/2)*32
     groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
