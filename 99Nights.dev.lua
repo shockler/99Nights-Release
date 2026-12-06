@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.23"
+local VERSION="1.0.0-dev.24"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1576,6 +1576,13 @@ ctx.Connect(UIS.InputBegan,function(input,processed)
 end)
 ctx.Connect(ctx.Player.CharacterAdded,function()
     ctx.StopSpeed(); ctx.ResetFarm(); ctx.Selected=nil; ctx.Say("Respawn: speed/FARM OFF")
+end)
+ctx.Connect(ctx.Player.Idled,function()
+    pcall(function()
+        local vu=game:GetService("VirtualUser")
+        vu:CaptureController()
+        vu:ClickButton2(Vector2.new())
+    end)
 end)
 ctx.Worker=task.spawn(function()
     while ctx.Alive do
