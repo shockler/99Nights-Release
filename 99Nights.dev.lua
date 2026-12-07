@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.25"
+local VERSION="1.0.0-dev.26"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -790,7 +790,7 @@ ctx.AutoInfo="AUTO READY"
 
 local cookedFoods={["Cooked Morsel"]=true,["Cooked Steak"]=true,["Cooked Turkey Leg"]=true}
 local rawMeatItems={Morsel=true,["Raw Morsel"]=true,Steak=true,["Raw Steak"]=true,["Turkey Leg"]=true,["Raw Turkey Leg"]=true}
-local fuelItems={Log=true,Coal=true,["Fuel Canister"]=true,["Oil Barrel"]=true}
+local fuelItems={Coal=true,["Fuel Canister"]=true,["Oil Barrel"]=true}
 local craftItems={
     Log=true,Bolt=true,["Sheet Metal"]=true,["Old Radio"]=true,["Broken Fan"]=true,
     ["Broken Microwave"]=true,Tyre=true,Tire=true,["Metal Chair"]=true,
@@ -1431,7 +1431,7 @@ local autoDefs={
     {key="AutoEscape",label="AutoEscape (On Hit)"},
     {key="AutoChest",label="AutoChest (Open All)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
-    {key="AutoCampfire",label="AutoCampfire (Wood/Coal)"},
+    {key="AutoCampfire",label="AutoCampfire (Coal/Fuel/Oil)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
     {key="AutoCook",label="AutoCook (Raw Meat)"},
     {key="AutoGear",label="AutoGear (Bag/Axe)"},
@@ -1635,7 +1635,7 @@ while not player do task.wait(0.1); player=players.LocalPlayer end
 local pg=player:WaitForChild("PlayerGui")
 local ctx={Alive=true,Ready=false,Version=VERSION,Player=player,Connections={},
     Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,SavedLocations={},
-    Priority={["Good Axe"]=true,["Strong Axe"]=true,["Good Sack"]=true,["Giant Sack"]=true,["Coal"]=true,["Leather Body"]=true,["Iron Body"]=true}}
+    Priority={["Good Axe"]=true,["Strong Axe"]=true,["Chainsaw"]=true,["Good Sack"]=true,["Giant Sack"]=true,["Coal"]=true,["Fuel Canister"]=true,["Oil Barrel"]=true,["Iron Body"]=true,["Thorn Body"]=true}}
 ctx.Say=function(s) warn(s) end
 ctx.SpeedText=function() return "" end
 function ctx.Connect(signal,fn)
