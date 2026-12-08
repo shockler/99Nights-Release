@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.30"
+local VERSION="1.0.0-dev.31"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -392,7 +392,7 @@ MODULES["Farm"]=(function()
 return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
-local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,
+local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,BringItems=false,
     Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM READY"
@@ -424,6 +424,7 @@ local groups={
 local lastHit=setmetatable({},{__mode="k"})
 local lastCollect=setmetatable({},{__mode="k"})
 local lastPlant=setmetatable({},{__mode="k"})
+local lastBring=setmetatable({},{__mode="k"})
 local queued,queuedAt
 local treeCalls,treeRejected,treeClicks=0,0,0
 local seq=math.floor(os.time()*1000)+math.floor((os.clock()%1)*1000)
@@ -433,7 +434,7 @@ local function folder(root,name) return root and root:FindFirstChild(name) end
 local function radius()
     local n=tonumber(ctx.FarmRadiusText()) or 100
     if n~=n or n==math.huge or n==-math.huge then n=100 end
-    return math.max(5,math.min(150,n))
+    return math.max(5,math.min(5000,n))
 end
 local function remote(name)
     local rs=game:GetService("ReplicatedStorage")
@@ -682,8 +683,42 @@ local function isMob(x)
     local h=x:FindFirstChildOfClass("Humanoid")
     return not h or h.Health>0
 end
+local function bringItems(r,now)
+    local items=folder(workspace,"Items")
+    if not items or not r then return end
+    local rs=game:GetService("ReplicatedStorage")
+    local re=folder(rs,"RemoteEvents")
+    local startDrag=folder(re,"RequestStartDraggingItem")
+    local stopDrag=folder(re,"StopDraggingItem")
+    local dest=CFrame.new(r.Position+Vector3.new(0,3,0))
+    local moved=0
+    for _,x in ipairs(items:GetChildren()) do
+        if moved>=12 then break end
+        local g=groups[x.Name]
+        if not g then
+            local l=string.lower(x.Name)
+            if string.find(l,"gem",1,true) or string.find(l,"shard",1,true) then g="Rare" end
+        end
+        if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
+            local p=itemPosition(x)
+            if p and (p-r.Position).Magnitude>8 then
+                lastBring[x]=now
+                moved=moved+1
+                task.spawn(function()
+                    if startDrag then pcall(function() startDrag:FireServer(x) end) end
+                    pcall(function()
+                        if x:IsA("Model") then x:PivotTo(dest)
+                        elseif x:IsA("BasePart") then x.CFrame=dest end
+                    end)
+                    task.wait(0.05)
+                    if stopDrag then pcall(function() stopDrag:FireServer(x) end) end
+                end)
+            end
+        end
+    end
+end
 local function step()
-    if not (cfg.FastChop or cfg.ChopAura or cfg.KillAura or cfg.AutoCollect or cfg.AutoPlant) then return end
+    if not (cfg.FastChop or cfg.ChopAura or cfg.KillAura or cfg.AutoCollect or cfg.AutoPlant or cfg.BringItems) then return end
     if game.PlaceId~=126509999114328 then return end
     local c,h,r=ctx.Character()
     if not c or not h or not r then return end
@@ -732,6 +767,7 @@ local function step()
     elseif (cfg.ChopAura or cfg.KillAura or cfg.FastChop) and not weapon then
         ctx.FarmInfo="Equip a supported melee tool"
     end
+    if cfg.BringItems and ctx.Alive then bringItems(r,now) end
     if cfg.AutoPlant and ctx.Alive then plant(c,r,now) end
     if cfg.AutoCollect and ctx.Alive then collect(c,r,now) end
 end
@@ -1524,7 +1560,7 @@ end)
 -- Farm controls
 local farmButtons={}
 local groupButtons={}
-for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant"}) do
+for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant","BringItems"}) do
     farmButtons[name]=button(farmPanel,name..": OFF",8,8+(i-1)*32,344,28,C.card,function()
         ctx.Farm[name]=not ctx.Farm[name]
         if ctx.SaveProfile then ctx.SaveProfile() end
@@ -1532,14 +1568,14 @@ for i,name in ipairs({"FastChop","ChopAura","KillAura","AutoCollect","AutoPlant"
     end)
 end
 local farmRadius=make("TextBox",farmPanel,{
-    Position=UDim2.fromOffset(8,170),Size=UDim2.fromOffset(168,28),
+    Position=UDim2.fromOffset(8,202),Size=UDim2.fromOffset(168,28),
     BackgroundColor3=C.card,TextColor3=C.text,PlaceholderColor3=C.muted,
-    PlaceholderText="Radius (5-150)",Text="100",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
+    PlaceholderText="Radius (5-5000)",Text="100",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
 })
 corner(farmRadius,6)
 farmRadius.FocusLost:Connect(function() if ctx.SaveProfile then ctx.SaveProfile() end end)
 local farmCapacity=make("TextBox",farmPanel,{
-    Position=UDim2.fromOffset(184,170),Size=UDim2.fromOffset(168,28),
+    Position=UDim2.fromOffset(184,202),Size=UDim2.fromOffset(168,28),
     BackgroundColor3=C.card,TextColor3=C.text,PlaceholderColor3=C.muted,
     PlaceholderText="Bag cap (optional)",Text="",ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=12
 })
@@ -1557,7 +1593,7 @@ end
 
 for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare"}) do
     local x=8+((i-1)%2)*176
-    local y=206+math.floor((i-1)/2)*32
+    local y=238+math.floor((i-1)/2)*32
     groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
         ctx.Farm.Filter[name]=not ctx.Farm.Filter[name]
         if ctx.SaveProfile then ctx.SaveProfile() end
@@ -1566,12 +1602,12 @@ for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pe
 end
 
 local farmInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,338),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,370),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.text,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="FARM READY"
 })
 corner(farmInfo,6)
 local treeInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,380),Size=UDim2.fromOffset(344,44),
+    Position=UDim2.fromOffset(8,412),Size=UDim2.fromOffset(344,44),
     BackgroundColor3=C.card,TextColor3=C.muted,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="TREE READY"
 })
 corner(treeInfo,6)
@@ -1589,7 +1625,7 @@ local autoDefs={
     {key="AutoRecipe",label="AutoRecipe (Hunt & Loot)"},
 }
 for i,def in ipairs(autoDefs) do
-    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,432+(i-1)*32,344,28,C.card,function()
+    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,464+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
         if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe") and ctx.Auto[def.key] then
@@ -1602,7 +1638,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,724,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,756,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -1611,11 +1647,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,758),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,790),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,802)
+farmPanel.CanvasSize=UDim2.fromOffset(0,834)
 
 -- Status footer
 local status=make("TextLabel",panel,{
