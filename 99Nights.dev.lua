@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.27"
+local VERSION="1.0.0-dev.28"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -402,7 +402,7 @@ local trees={["Small Tree"]=true,["Big Tree"]=true,
     ["Fairy Small Tree"]=true,FairyTreeBig1=true,FairyTreeBig2=true,FairyTreeBig3=true,
     ["Snowy Small Tree"]=true,["Corrupted Small Tree"]=true,["Thanksgiving Small Tree"]=true,
     ThanksgivingTreeBig2=true,JungleTreeBig1=true,JungleTreeBig2=true,JungleTreeSmall1=true}
-local mobs={Bunny=true,Turkey=true,Wolf=true,["Alpha Wolf"]=true,Bear=true,Cultist=true}
+local mobs={Bunny=true,Turkey=true,Wolf=true,["Alpha Wolf"]=true,Bear=true,Cultist=true,Mammoth=true,Boar=true}
 local groups={
     Log="Wood",Sapling="Sapling",
     Morsel="RawMeat",["Raw Morsel"]="RawMeat",Steak="RawMeat",["Raw Steak"]="RawMeat",
@@ -796,9 +796,11 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false}
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
+ctx.RecipeNames={"Thorn Body","Chainsaw","Boar Helmet","Axe Trim Kit","Armour Trim Kit","Obsidiron Boots","Obsidiron Chest"}
+ctx.SelectedRecipe=ctx.RecipeNames[1]
 
 local cookedFoods={["Cooked Morsel"]=true,["Cooked Steak"]=true,["Cooked Turkey Leg"]=true}
 local rawMeatItems={Morsel=true,["Raw Morsel"]=true,Steak=true,["Raw Steak"]=true,["Turkey Leg"]=true,["Raw Turkey Leg"]=true}
@@ -1054,6 +1056,127 @@ local function stepAutoChest()
     return false
 end
 
+local RECIPES={
+    ["Thorn Body"]={{item="Cultist Gem",need=3},{item="Bear Pelt",need=2,mob="Bear"},{item="Alpha Wolf Pelt",need=3,mob="Alpha Wolf"},{item="Scrap",need=10,isScrap=true}},
+    ["Chainsaw"]={{item="Cultist Gem",need=3},{item="Bear Pelt",need=2,mob="Bear"},{item="Wolf Pelt",need=4,mob="Wolf"},{item="Bunny Foot",need=4,mob="Bunny"},{item="Scrap",need=10,isScrap=true}},
+    ["Boar Helmet"]={{item="Mammoth Tusk",need=2,mob="Mammoth"},{item="Boar Tusk",need=4,mob="Boar"}},
+    ["Axe Trim Kit"]={{item="Meteor Shard",need=10,node="Meteor"},{item="Gold Shard",need=3,node="Meteor"}},
+    ["Armour Trim Kit"]={{item="Meteor Shard",need=10,node="Meteor"},{item="Gold Shard",need=5,node="Meteor"}},
+    ["Obsidiron Boots"]={{item="Meteor Shard",need=10,node="Meteor"},{item="Obsidiron Ingot",need=1,node="Obsidiron"}},
+    ["Obsidiron Chest"]={{item="Meteor Shard",need=10,node="Meteor"},{item="Gold Shard",need=5,node="Meteor"},{item="Obsidiron Ingot",need=3,node="Obsidiron"}},
+}
+local function countInBag(contents,req)
+    local n=0
+    if not contents then return 0 end
+    for _,x in ipairs(contents:GetChildren()) do
+        if req.isScrap then
+            if craftItems[x.Name] and x.Name~="Log" then n=n+1 end
+        elseif x.Name==req.item then
+            n=n+1
+        end
+    end
+    return n
+end
+local function nearestMobByName(mobName,r)
+    local chars=folder(workspace,"Characters")
+    if not chars or not r then return end
+    local best,bestDist=nil,math.huge
+    local targetLow=string.lower(mobName)
+    for _,x in ipairs(chars:GetChildren()) do
+        if x:IsA("Model") and x:GetAttribute("Dead")==nil then
+            local h=x:FindFirstChildOfClass("Humanoid")
+            if not h or h.Health>0 then
+                local xl=string.lower(x.Name)
+                if xl==targetLow or (targetLow~="wolf" and string.find(xl,targetLow,1,true)) then
+                    local p=ctx.Position(x)
+                    if p then
+                        local d=(p-r.Position).Magnitude
+                        if d<bestDist then best,bestDist=x,d end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+local function nearestNodeByName(nodeKey,r)
+    local foliage=folder(folder(workspace,"Map"),"Foliage")
+    if not foliage or not r then return end
+    local best,bestDist=nil,math.huge
+    local kl=string.lower(nodeKey)
+    for _,x in ipairs(foliage:GetChildren()) do
+        if x:GetAttribute("Destroyed")==nil and string.find(string.lower(x.Name),kl,1,true) then
+            local p=ctx.Position(x)
+            if p then
+                local d=(p-r.Position).Magnitude
+                if d<bestDist then best,bestDist=x,d end
+            end
+        end
+    end
+    return best
+end
+local function stepAutoRecipe(c,r)
+    local rName=ctx.SelectedRecipe or "Thorn Body"
+    local reqs=RECIPES[rName]
+    if not reqs then return false end
+    local sack,count,cap,contents=getSack(c)
+    if not sack then ctx.AutoInfo="AutoRecipe: bag unavailable"; return false end
+    if count>=cap then ctx.AutoInfo="AutoRecipe: bag full ("..count.."/"..cap..")"; return false end
+    local storeRF=remote("RequestBagStoreItem")
+    -- 1. First check if any needed ingredient is already on the ground
+    for _,req in ipairs(reqs) do
+        local have=countInBag(contents,req)
+        if have<req.need then
+            local ground=nearestItem(function(x)
+                if req.isScrap then return craftItems[x.Name]==true and x.Name~="Log" end
+                return x.Name==req.item
+            end,r)
+            if ground then
+                skipUntil[ground]=os.clock()+15
+                ctx.AutoInfo=string.format("Recipe[%s]: loot %s (%d/%d)",rName,ground.Name,have,req.need)
+                if ctx.Teleport(ground) then
+                    task.wait(0.2)
+                    safeInvoke(storeRF,sack,ground)
+                end
+                return true
+            end
+        end
+    end
+    -- 2. Otherwise hunt the matching mob or mine the matching node
+    for _,req in ipairs(reqs) do
+        local have=countInBag(contents,req)
+        if have<req.need then
+            if req.mob then
+                local mob=nearestMobByName(req.mob,r)
+                if mob then
+                    local mp=ctx.Position(mob)
+                    if mp then
+                        ctx.AutoInfo=string.format("Recipe[%s]: hunting %s for %s (%d/%d)",rName,mob.Name,req.item,have,req.need)
+                        if (mp-r.Position).Magnitude>14 then
+                            ctx.TeleportPos(mp+Vector3.new(0,8,0),mob.Name)
+                        end
+                        return true
+                    end
+                end
+            elseif req.node then
+                local node=nearestNodeByName(req.node,r)
+                if node then
+                    local np=ctx.Position(node)
+                    if np then
+                        ctx.AutoInfo=string.format("Recipe[%s]: mining %s for %s (%d/%d)",rName,node.Name,req.item,have,req.need)
+                        if (np-r.Position).Magnitude>14 then
+                            ctx.Teleport(node)
+                        end
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    ctx.AutoInfo="Recipe["..rName.."]: waiting for spawns / done"
+    return false
+end
+
 local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
@@ -1072,12 +1195,13 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest then
+                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe then
                     local ok,err=pcall(function()
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
                         if cfg.AutoLoot and stepAutoLoot(c,r) then return end
                         if cfg.AutoChest and stepAutoChest() then return end
+                        if cfg.AutoRecipe and stepAutoRecipe(c,r) then return end
                         if cfg.AutoCampfire then
                             stepGatherAndDeliver(c,r,fuelItems,{"Map","Campground","MainFire"},"AutoCampfire")
                         elseif cfg.AutoCraft then
@@ -1096,7 +1220,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
 end
@@ -1459,13 +1583,14 @@ local autoDefs={
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
     {key="AutoCook",label="AutoCook (Raw Meat)"},
     {key="AutoGear",label="AutoGear (Bag/Axe)"},
+    {key="AutoRecipe",label="AutoRecipe (Hunt & Loot)"},
 }
 for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,432+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook") and ctx.Auto[def.key] then
-            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook"}) do
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe"}) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
@@ -1473,12 +1598,21 @@ for i,def in ipairs(autoDefs) do
         ctx.Refresh()
     end)
 end
+local recipeSelectBtn
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,724,344,28,C.accent,function()
+    local listR=ctx.RecipeNames or {"Thorn Body"}
+    local idx=1
+    for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
+    ctx.SelectedRecipe=listR[(idx%#listR)+1]
+    recipeSelectBtn.Text="Recipe: "..ctx.SelectedRecipe
+    ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
+end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,692),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,758),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,736)
+farmPanel.CanvasSize=UDim2.fromOffset(0,802)
 
 -- Status footer
 local status=make("TextLabel",panel,{
