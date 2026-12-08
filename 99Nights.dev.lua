@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.29"
+local VERSION="1.0.0-dev.30"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1045,20 +1045,18 @@ local function stepAutoChest()
     local chestObj=row.item
     local rf=remote("RequestOpenItemChest")
     if not rf then ctx.AutoInfo="AutoChest: remote unavailable"; return false end
+    ctx.Confirmed[chestObj]=true
     ctx.AutoInfo="AutoChest: opening "..chestObj.Name
     if ctx.Teleport(chestObj) then
         task.wait(0.25)
-        pcall(function()
-            if rf:IsA("RemoteEvent") then rf:FireServer(chestObj)
-            elseif rf:IsA("RemoteFunction") then rf:InvokeServer(chestObj) end
-        end)
-        ctx.Confirmed[chestObj]=true
+        safeInvoke(rf,chestObj)
         if ctx.Refresh then ctx.Refresh() end
-        task.wait(0.6)
+        task.wait(0.5)
         return true
     end
-    ctx.Confirmed[chestObj]=true
-    return false
+    ctx.AutoInfo="AutoChest: skipped "..chestObj.Name.." (no landing)"
+    if ctx.Refresh then ctx.Refresh() end
+    return true
 end
 
 local RECIPES={
