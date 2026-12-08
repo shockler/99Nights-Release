@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.28"
+local VERSION="1.0.0-dev.29"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -306,13 +306,18 @@ end
 local function teleportPlayer(row)
     if not row or not row.item then return false end
     local body,p=findPlayerBody(row.item)
+    body=body or row.body
     p=p or row.pos
     if not p then say("Player position unavailable"); return false end
     local _,_,r=character()
     if workspace.StreamingEnabled and r and (p-r.Position).Magnitude>80 then
         pcall(function() player:RequestStreamAroundAsync(p,1.5) end)
     end
-    return teleportPos(p+Vector3.new(0,4,0),row.name)
+    if body and position(body) and teleport(body) then
+        say(string.format("Teleported to %s (%.0f, %.0f, %.0f)",row.name,p.X,p.Y,p.Z))
+        return true
+    end
+    return teleportPos(p+Vector3.new(0,8,0),string.format("%s (%.0f, %.0f, %.0f)",row.name,p.X,p.Y,p.Z))
 end
 
 ctx.Character=character
