@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.26"
+local VERSION="1.0.0-dev.27"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -251,13 +251,21 @@ local function findPlayerBody(p)
         local pos=landmarkPos(c)
         if pos then return c,pos,false end
     end
-    for _,folderName in ipairs({"Characters","Items"}) do
-        local f=workspace:FindFirstChild(folderName)
+    local nLow=string.lower(p.Name)
+    local dLow=string.lower(p.DisplayName)
+    local containers={workspace:FindFirstChild("Characters"),workspace:FindFirstChild("Items"),workspace}
+    for _,f in ipairs(containers) do
         if f then
             for _,x in ipairs(f:GetChildren()) do
                 if x:IsA("Model") then
                     local uid=x:GetAttribute("UserId") or x:GetAttribute("PlayerId") or x:GetAttribute("Owner")
-                    if uid==p.UserId or x.Name==p.Name or string.find(x.Name,p.Name,1,true) then
+                    local pAttr=string.lower(tostring(x:GetAttribute("PlayerName") or x:GetAttribute("Username") or ""))
+                    local xLow=string.lower(x.Name)
+                    local hum=x:FindFirstChildOfClass("Humanoid")
+                    local hLow=hum and string.lower(hum.DisplayName or "") or ""
+                    if uid==p.UserId or pAttr==nLow or xLow==nLow or xLow==dLow
+                        or string.find(xLow,nLow,1,true) or (dLow~="" and string.find(xLow,dLow,1,true))
+                        or (hLow~="" and (hLow==nLow or hLow==dLow)) then
                         local pos=landmarkPos(x)
                         if pos then return x,pos,true end
                     end
@@ -625,6 +633,10 @@ local function collect(c,r,now)
     elseif target.Name=="Bandage" or target.Name=="Medkit" then
         local rf=folder(re,"RequestHotbarItem")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteFunction") and rf:InvokeServer(target) or rf:FireServer(target) end) end
+        if (not ok or result==false) and bagReady then
+            local bRF=remote("RequestBagStoreItem")
+            if bRF then ok,result=pcall(function() return bRF:InvokeServer(sack,target) end) end
+        end
     else
         local rf=remote("RequestBagStoreItem")
         if not rf then ctx.FarmInfo="Collect remote unavailable"; return end
@@ -833,12 +845,32 @@ local function currentBestTier(tierMap)
     end
     return best
 end
+local skipUntil=setmetatable({},{__mode="k"})
+local function safeInvoke(rf,...)
+    if not rf then return false end
+    if rf:IsA("RemoteEvent") then
+        local args={...}
+        return pcall(function() rf:FireServer(table.unpack(args)) end)
+    end
+    local args={...}
+    local done,ok,res=false,false,nil
+    task.spawn(function()
+        ok,res=pcall(function() return rf:InvokeServer(table.unpack(args)) end)
+        done=true
+    end)
+    local t0=os.clock()
+    while not done and (os.clock()-t0)<2.5 and ctx.Alive do
+        task.wait(0.05)
+    end
+    return done and ok,res
+end
 local function nearestItem(accept,r)
     local items=folder(workspace,"Items")
     if not items or not r then return end
+    local now=os.clock()
     local best,bestDist=nil,math.huge
     for _,x in ipairs(items:GetChildren()) do
-        if accept(x) then
+        if (not skipUntil[x] or now>=skipUntil[x]) and accept(x) then
             local p=ctx.Position(folder(x,"Main")) or ctx.Position(x)
             if p then
                 local d=(p-r.Position).Magnitude
@@ -871,10 +903,7 @@ local function dropAllBagItems(c,r,dest,sack,contents)
                 c:PivotTo(CFrame.lookAt(standPos,Vector3.new(destPos.X,standPos.Y,destPos.Z)))
             end)
         end
-        pcall(function()
-            if dropRF:IsA("RemoteFunction") then dropRF:InvokeServer(sack,item,true)
-            elseif dropRF:IsA("RemoteEvent") then dropRF:FireServer(sack,item,true) end
-        end)
+        safeInvoke(dropRF,sack,item,true)
         task.wait(0.12)
     end
     return true
@@ -890,10 +919,8 @@ local function stepAutoEat(r)
     if not rf then ctx.AutoInfo="AutoEat: remote unavailable"; return false end
     local p=ctx.Position(food)
     if p and (p-r.Position).Magnitude>15 then ctx.Teleport(food); task.wait(0.2) end
-    pcall(function()
-        if rf:IsA("RemoteFunction") then rf:InvokeServer(food)
-        elseif rf:IsA("RemoteEvent") then rf:FireServer(food) end
-    end)
+    skipUntil[food]=os.clock()+10
+    safeInvoke(rf,food)
     ctx.AutoInfo=string.format("AutoEat: ate %s (Hunger %.0f/%.0f)",food.Name,hunger,maxH)
     return true
 end
@@ -908,12 +935,10 @@ local function stepAutoGear(r)
     if not target then return false end
     local rf=remote("RequestHotbarItem")
     if not rf then return false end
+    skipUntil[target]=os.clock()+15
     if ctx.Teleport(target) then
         task.wait(0.25)
-        pcall(function()
-            if rf:IsA("RemoteFunction") then rf:InvokeServer(target)
-            elseif rf:IsA("RemoteEvent") then rf:FireServer(target) end
-        end)
+        safeInvoke(rf,target)
         ctx.AutoInfo="AutoGear: picked up "..target.Name
         return true
     end
@@ -953,13 +978,11 @@ local function stepGatherAndDeliver(c,r,acceptMap,destParts,modeName)
         return
     end
 
+    skipUntil[target]=os.clock()+15
     ctx.AutoInfo=string.format("%s: collecting %s (%d/%d)",modeName,target.Name,count,cap)
     if ctx.Teleport(target) then
         task.wait(0.2)
-        pcall(function()
-            if storeRF:IsA("RemoteFunction") then storeRF:InvokeServer(sack,target)
-            elseif storeRF:IsA("RemoteEvent") then storeRF:FireServer(sack,target) end
-        end)
+        safeInvoke(storeRF,sack,target)
     end
 end
 
@@ -973,6 +996,7 @@ local function stepAutoLoot(c,r)
     if not target then return false end
     local n=target.Name
     local l=string.lower(n)
+    skipUntil[target]=os.clock()+15
     if string.find(l,"gem",1,true)~=nil or string.find(l,"shard",1,true)~=nil then
         local sack,count,cap=getSack(c)
         if not sack or count>=cap then return false end
@@ -980,10 +1004,7 @@ local function stepAutoLoot(c,r)
         if not storeRF then return false end
         if ctx.Teleport(target) then
             task.wait(0.2)
-            pcall(function()
-                if storeRF:IsA("RemoteFunction") then storeRF:InvokeServer(sack,target)
-                elseif storeRF:IsA("RemoteEvent") then storeRF:FireServer(sack,target) end
-            end)
+            safeInvoke(storeRF,sack,target)
             ctx.AutoInfo="AutoLoot: stored "..n
             return true
         end
@@ -992,14 +1013,17 @@ local function stepAutoLoot(c,r)
     if ctx.Teleport(target) then
         task.wait(0.2)
         if n=="Diamond" then
-            local rf=remote("RequestTakeDiamonds")
-            if rf then pcall(function() if rf:IsA("RemoteEvent") then rf:FireServer(target) else rf:InvokeServer(target) end end) end
+            safeInvoke(remote("RequestTakeDiamonds"),target)
         elseif n=="Coin Stack" then
-            local rf=remote("RequestCollectCoints") or remote("RequestCollectCoins")
-            if rf then pcall(function() if rf:IsA("RemoteEvent") then rf:FireServer(target) else rf:InvokeServer(target) end end) end
+            safeInvoke(remote("RequestCollectCoints") or remote("RequestCollectCoins"),target)
         else
-            local rf=remote("RequestHotbarItem")
-            if rf then pcall(function() if rf:IsA("RemoteFunction") then rf:InvokeServer(target) else rf:FireServer(target) end end) end
+            local ok,res=safeInvoke(remote("RequestHotbarItem"),target)
+            if (not ok or res==false) and target.Parent~=nil then
+                local sack,count,cap=getSack(c)
+                if sack and cap and count<cap then
+                    safeInvoke(remote("RequestBagStoreItem"),sack,target)
+                end
+            end
         end
         ctx.AutoInfo="AutoLoot: collected "..n
         return true
