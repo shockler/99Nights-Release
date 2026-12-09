@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.35"
+local VERSION="1.0.0-dev.36"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -608,9 +608,10 @@ local function collect(c,r,now)
     local sack,count,cap=bagAndCount(c)
     local bagReady=(sack~=nil and cap~=nil and count<cap)
     local function itemGroup(x)
+        local l=string.lower(x.Name)
+        if string.find(l,"chest",1,true) then return nil end
         local g=groups[x.Name]
         if g then return g end
-        local l=string.lower(x.Name)
         if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
             or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
@@ -700,28 +701,30 @@ local function bringItems(r,now)
     local moved=0
     for _,x in ipairs(items:GetChildren()) do
         if moved>=12 then break end
-        local g=groups[x.Name]
-        if not g then
-            local l=string.lower(x.Name)
-            if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
-                or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
-                or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
-                or string.find(l,"coin",1,true) then g="Rare" end
-        end
-        if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
-            local p=itemPosition(x)
-            if p and (p-r.Position).Magnitude>8 then
-                lastBring[x]=now
-                moved=moved+1
-                task.spawn(function()
-                    if startDrag then pcall(function() startDrag:FireServer(x) end) end
-                    pcall(function()
-                        if x:IsA("Model") then x:PivotTo(dest)
-                        elseif x:IsA("BasePart") then x.CFrame=dest end
+        local l=string.lower(x.Name)
+        if not string.find(l,"chest",1,true) then
+            local g=groups[x.Name]
+            if not g then
+                if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
+                    or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
+                    or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
+                    or string.find(l,"coin",1,true) then g="Rare" end
+            end
+            if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
+                local p=itemPosition(x)
+                if p and (p-r.Position).Magnitude>8 then
+                    lastBring[x]=now
+                    moved=moved+1
+                    task.spawn(function()
+                        if startDrag then pcall(function() startDrag:FireServer(x) end) end
+                        pcall(function()
+                            if x:IsA("Model") then x:PivotTo(dest)
+                            elseif x:IsA("BasePart") then x.CFrame=dest end
+                        end)
+                        task.wait(0.05)
+                        if stopDrag then pcall(function() stopDrag:FireServer(x) end) end
                     end)
-                    task.wait(0.05)
-                    if stopDrag then pcall(function() stopDrag:FireServer(x) end) end
-                end)
+                end
             end
         end
     end
@@ -1046,6 +1049,7 @@ end
 local function stepAutoLoot(c,r)
     local target=nearestItem(function(x)
         local l=string.lower(x.Name)
+        if string.find(l,"chest",1,true)~=nil then return false end
         return string.find(l,"diamond",1,true)~=nil or string.find(l,"coin",1,true)~=nil
             or string.find(l,"bandage",1,true)~=nil or string.find(l,"medkit",1,true)~=nil
             or string.find(l,"med kit",1,true)~=nil or string.find(l,"gem",1,true)~=nil
@@ -1091,7 +1095,12 @@ end
 
 local function stepAutoChest()
     local rows=ctx.Candidates and ctx.Candidates(true) or {}
-    local row=rows[1]
+    local row=nil
+    for _,rItem in ipairs(rows) do
+        if rItem and rItem.item and not string.find(string.lower(rItem.item.Name),"alien",1,true) then
+            row=rItem; break
+        end
+    end
     if not row or not row.item then ctx.AutoInfo="AutoChest: no unvisited chests"; return false end
     local chestObj=row.item
     local rf=remote("RequestOpenItemChest")
