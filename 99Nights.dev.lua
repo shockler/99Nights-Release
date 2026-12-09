@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.36"
+local VERSION="1.0.0-dev.37"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -964,15 +964,25 @@ local function dropAllBagItems(c,r,dest,sack,contents)
     return true
 end
 
+local eatingToFull=false
+local function isEdibleFood(x)
+    if not x then return false end
+    if cookedFoods[x.Name] then return true end
+    local l=string.lower(x.Name)
+    return string.find(l,"cooked",1,true)~=nil or l=="stew" or l=="cake" or l=="carrot" or l=="berry" or l=="apple"
+end
 local function stepAutoEat(r)
     local hunger=player:GetAttribute("Hunger")
     local maxH=player:GetAttribute("MaxHunger") or 200
-    if type(hunger)~="number" or hunger>maxH*0.5 then return false end
-    local food=nearestItem(function(x) return cookedFoods[x.Name]==true end,r)
-    if not food then ctx.AutoInfo="AutoEat: no cooked meat found"; return false end
+    if type(hunger)~="number" then return false end
+    if hunger<=maxH*0.5 then eatingToFull=true end
+    if hunger>=maxH*0.95 then eatingToFull=false end
+    if not eatingToFull then return false end
+    local food=nearestItem(isEdibleFood,r)
+    if not food then ctx.AutoInfo="AutoEat: no cooked food found"; return false end
     local rf=remote("RequestConsumeItem")
     if not rf then ctx.AutoInfo="AutoEat: remote unavailable"; return false end
-    skipUntil[food]=os.clock()+10
+    skipUntil[food]=os.clock()+8
     local ok,res=safeInvoke(rf,food)
     if (not ok or res==false) and food.Parent~=nil then
         local p=ctx.Position(food)
