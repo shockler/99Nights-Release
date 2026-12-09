@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.33"
+local VERSION="1.0.0-dev.34"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -611,10 +611,15 @@ local function collect(c,r,now)
         local g=groups[x.Name]
         if g then return g end
         local l=string.lower(x.Name)
-        if string.find(l,"gem",1,true) or string.find(l,"shard",1,true) then return "Rare" end
+        if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
+            or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
+            or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
+            or string.find(l,"coin",1,true) then return "Rare" end
     end
     local function isDirectPickup(name)
-        return name=="Diamond" or name=="Coin Stack" or name=="Bandage" or name=="Medkit"
+        local l=string.lower(name)
+        return string.find(l,"diamond",1,true) or string.find(l,"coin",1,true)
+            or string.find(l,"bandage",1,true) or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
     end
     local target=nearest(items,function(x)
         local group=itemGroup(x)
@@ -630,13 +635,14 @@ local function collect(c,r,now)
     local rs=game:GetService("ReplicatedStorage")
     local re=folder(rs,"RemoteEvents")
     local ok,result=false,nil
-    if target.Name=="Diamond" then
+    local tl=string.lower(target.Name)
+    if string.find(tl,"diamond",1,true) then
         local rf=folder(re,"RequestTakeDiamonds")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteEvent") and rf:FireServer(target) or rf:InvokeServer(target) end) end
-    elseif target.Name=="Coin Stack" then
+    elseif string.find(tl,"coin",1,true) then
         local rf=folder(re,"RequestCollectCoints") or folder(re,"RequestCollectCoins")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteEvent") and rf:FireServer(target) or rf:InvokeServer(target) end) end
-    elseif target.Name=="Bandage" or target.Name=="Medkit" then
+    elseif string.find(tl,"bandage",1,true) or string.find(tl,"medkit",1,true) or string.find(tl,"med kit",1,true) then
         local rf=folder(re,"RequestHotbarItem")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteFunction") and rf:InvokeServer(target) or rf:FireServer(target) end) end
         if (not ok or result==false) and bagReady then
@@ -697,7 +703,10 @@ local function bringItems(r,now)
         local g=groups[x.Name]
         if not g then
             local l=string.lower(x.Name)
-            if string.find(l,"gem",1,true) or string.find(l,"shard",1,true) then g="Rare" end
+            if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
+                or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
+                or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
+                or string.find(l,"coin",1,true) then g="Rare" end
         end
         if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
             local p=itemPosition(x)
@@ -1036,10 +1045,11 @@ end
 
 local function stepAutoLoot(c,r)
     local target=nearestItem(function(x)
-        local n=x.Name
-        local l=string.lower(n)
-        return n=="Diamond" or n=="Coin Stack" or n=="Bandage" or n=="Medkit"
-            or string.find(l,"gem",1,true)~=nil or string.find(l,"shard",1,true)~=nil
+        local l=string.lower(x.Name)
+        return string.find(l,"diamond",1,true)~=nil or string.find(l,"coin",1,true)~=nil
+            or string.find(l,"bandage",1,true)~=nil or string.find(l,"medkit",1,true)~=nil
+            or string.find(l,"med kit",1,true)~=nil or string.find(l,"gem",1,true)~=nil
+            or string.find(l,"shard",1,true)~=nil
     end,r)
     if not target then return false end
     local n=target.Name
@@ -1060,9 +1070,9 @@ local function stepAutoLoot(c,r)
     end
     if ctx.Teleport(target) then
         task.wait(0.2)
-        if n=="Diamond" then
+        if string.find(l,"diamond",1,true)~=nil then
             safeInvoke(remote("RequestTakeDiamonds"),target)
-        elseif n=="Coin Stack" then
+        elseif string.find(l,"coin",1,true)~=nil then
             safeInvoke(remote("RequestCollectCoints") or remote("RequestCollectCoins"),target)
         else
             local ok,res=safeInvoke(remote("RequestHotbarItem"),target)
