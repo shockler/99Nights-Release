@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.32"
+local VERSION="1.0.0-dev.33"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -960,10 +960,15 @@ local function stepAutoEat(r)
     if not food then ctx.AutoInfo="AutoEat: no cooked meat found"; return false end
     local rf=remote("RequestConsumeItem")
     if not rf then ctx.AutoInfo="AutoEat: remote unavailable"; return false end
-    local p=ctx.Position(food)
-    if p and (p-r.Position).Magnitude>15 then ctx.Teleport(food); task.wait(0.2) end
     skipUntil[food]=os.clock()+10
-    safeInvoke(rf,food)
+    local ok,res=safeInvoke(rf,food)
+    if (not ok or res==false) and food.Parent~=nil then
+        local p=ctx.Position(food)
+        if p and (p-r.Position).Magnitude>15 then
+            ctx.Teleport(food); task.wait(0.2)
+            safeInvoke(rf,food)
+        end
+    end
     ctx.AutoInfo=string.format("AutoEat: ate %s (Hunger %.0f/%.0f)",food.Name,hunger,maxH)
     return true
 end
