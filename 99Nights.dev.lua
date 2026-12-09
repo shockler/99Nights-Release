@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.31"
+local VERSION="1.0.0-dev.32"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1792,13 +1792,25 @@ end)()
 MODULES["Controls"]=(function()
 return function(ctx)
 local UIS=game:GetService("UserInputService")
+local function joinRoom(num)
+    local rs=game:GetService("ReplicatedStorage")
+    local re=rs:FindFirstChild("RemoteEvents")
+    local te=re and re:FindFirstChild("TeleportEvent")
+    if te and te:IsA("RemoteEvent") then
+        pcall(function() te:FireServer("Add",num) end)
+        ctx.Say("Room "..tostring(num)..": sent TeleportEvent")
+    end
+end
 ctx.Connect(UIS.InputBegan,function(input,processed)
     if processed or UIS:GetFocusedTextBox() then return end
     if input.KeyCode==Enum.KeyCode.B then ctx.Camp()
     elseif input.KeyCode==Enum.KeyCode.C then ctx.NextChest()
     elseif input.KeyCode==Enum.KeyCode.T then if ctx.InstantOpenChest then ctx.InstantOpenChest() end
     elseif input.KeyCode==Enum.KeyCode.R then ctx.ToggleSpeed()
-    elseif input.KeyCode==Enum.KeyCode.H then ctx.ToggleUI() end
+    elseif input.KeyCode==Enum.KeyCode.H then ctx.ToggleUI()
+    elseif input.KeyCode==Enum.KeyCode.One then joinRoom(1)
+    elseif input.KeyCode==Enum.KeyCode.Two then joinRoom(2)
+    elseif input.KeyCode==Enum.KeyCode.Three then joinRoom(3) end
 end)
 ctx.Connect(ctx.Player.CharacterAdded,function()
     ctx.StopSpeed(); ctx.ResetFarm(); ctx.Selected=nil; ctx.Say("Respawn: speed/FARM OFF")
