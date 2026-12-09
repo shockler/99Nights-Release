@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.34"
+local VERSION="1.0.0-dev.35"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1302,6 +1302,7 @@ end
 local function folder(root,name)
     return root and root:FindFirstChild(name)
 end
+local remembered={}
 local function scan()
     local _,_,r=ctx.Character()
     local rows={}
@@ -1324,6 +1325,7 @@ local function scan()
         local p=kidPos(x)
         if not p then return end
         seen[x]=true
+        remembered[name]={item=x,name=name,pos=p,source=source}
         table.insert(rows,{item=x,name=name,pos=p,distance=(p-r.Position).Magnitude,source=source})
     end
     local function visit(x,inherited)
@@ -1355,6 +1357,13 @@ local function scan()
             if name then add(x,name,"Characters (?)") end
         end
     end
+    local seenNames={}
+    for _,row in ipairs(rows) do seenNames[row.name]=true end
+    for name,cached in pairs(remembered) do
+        if not seenNames[name] and cached.pos then
+            table.insert(rows,{item=cached.item,name=name,pos=cached.pos,distance=(cached.pos-r.Position).Magnitude,source="Cached"})
+        end
+    end
     table.sort(rows,function(a,b) return a.distance<b.distance end)
     return rows
 end
@@ -1362,13 +1371,13 @@ function ctx.KidCandidates() return scan() end
 function ctx.TeleportKid(target)
     for _,row in ipairs(scan()) do
         if row.item==target then
-            if ctx.Position(target) then
+            if target and target:IsDescendantOf(workspace) and ctx.Position(target) then
                 return ctx.Teleport(target)
             elseif row.pos then
                 if workspace.StreamingEnabled then
                     pcall(function() ctx.Player:RequestStreamAroundAsync(row.pos,2) end)
                 end
-                if ctx.Position(target) then return ctx.Teleport(target) end
+                if target and target:IsDescendantOf(workspace) and ctx.Position(target) then return ctx.Teleport(target) end
                 if ctx.TeleportPos then return ctx.TeleportPos(row.pos+Vector3.new(0,5,0),row.name) end
             end
         end
@@ -1384,20 +1393,21 @@ function ctx.ScanKidsMap()
         if ctx.Refresh then ctx.Refresh() end
         return
     end
-    ctx.Say("Scanning map chunks for Missing Kids...")
+    ctx.Say("Scanning map chunks (up to 1350 studs)...")
     task.spawn(function()
         local center=r.Position
         local mf=workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Campground") and workspace.Map.Campground:FindFirstChild("MainFire")
         local mp=mf and ctx.Position(mf)
         if mp then center=mp end
-        local radii={300,600,900}
-        local angles={0,math.pi/4,math.pi/2,3*math.pi/4,math.pi,5*math.pi/4,3*math.pi/2,7*math.pi/4}
+        local radii={350,700,1050,1350}
         for _,rad in ipairs(radii) do
-            for _,ang in ipairs(angles) do
+            for stepIdx=0,11 do
                 if not ctx.Alive then return end
+                local ang=(stepIdx/12)*math.pi*2
                 local pt=center+Vector3.new(rad*math.cos(ang),10,rad*math.sin(ang))
-                pcall(function() ctx.Player:RequestStreamAroundAsync(pt,0.6) end)
-                task.wait(0.05)
+                pcall(function() ctx.Player:RequestStreamAroundAsync(pt,0.5) end)
+                scan()
+                task.wait(0.04)
             end
         end
         if ctx.Alive then
