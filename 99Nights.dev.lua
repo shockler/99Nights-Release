@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.42"
+local VERSION="1.0.0-dev.43"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -910,7 +910,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false}
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 ctx.RecipeNames={"Thorn Body","Chainsaw","Boar Helmet","Axe Trim Kit","Armour Trim Kit","Obsidiron Boots","Obsidiron Chest"}
@@ -1311,6 +1311,55 @@ local function stepAutoRecipe(c,r)
     return false
 end
 
+local RunService=game:GetService("RunService")
+local huntTarget=nil
+local function isTargetBearOrAlpha(x)
+    if not x or not x:IsA("Model") or not x:IsDescendantOf(workspace) then return false end
+    if x:GetAttribute("Dead")~=nil or x:GetAttribute("Tamed")~=nil then return false end
+    local h=x:FindFirstChildOfClass("Humanoid")
+    if h and h.Health<=0 then return false end
+    local l=string.lower(x.Name)
+    return l=="bear" or l=="alpha wolf" or string.find(l,"bear",1,true)~=nil or string.find(l,"alpha wolf",1,true)~=nil
+end
+local function findNearestBearOrAlpha(r)
+    local chars=folder(workspace,"Characters")
+    if not chars or not r then return nil end
+    local best,bestDist=nil,math.huge
+    for _,x in ipairs(chars:GetChildren()) do
+        if isTargetBearOrAlpha(x) then
+            local p=ctx.Position(x)
+            if p then
+                local d=(p-r.Position).Magnitude
+                if d<bestDist then best,bestDist=x,d end
+            end
+        end
+    end
+    return best
+end
+ctx.Connect(RunService.Heartbeat,function()
+    if not ctx.Alive or not cfg.AutoHunt or game.PlaceId~=126509999114328 then
+        huntTarget=nil
+        return
+    end
+    local c,h,r=ctx.Character()
+    if not c or not h or not r then return end
+    if not isTargetBearOrAlpha(huntTarget) then
+        huntTarget=findNearestBearOrAlpha(r)
+    end
+    if huntTarget then
+        local mp=ctx.Position(huntTarget)
+        if mp then
+            local hoverPos=mp+Vector3.new(0,10,0)
+            c:PivotTo(c:GetPivot()+(hoverPos-r.Position))
+            r.AssemblyLinearVelocity=Vector3.zero
+            r.AssemblyAngularVelocity=Vector3.zero
+            ctx.AutoInfo="AutoHunt: hovering +10 over "..huntTarget.Name
+        end
+    else
+        ctx.AutoInfo="AutoHunt: no Bear / Alpha Wolf on map"
+    end
+end)
+
 local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
@@ -1332,6 +1381,7 @@ local worker=task.spawn(function()
                 if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe then
                     local ok,err=pcall(function()
                         if cfg.AutoEat and stepAutoEat(r) then return end
+                        if cfg.AutoHunt then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
                         if cfg.AutoLoot and stepAutoLoot(c,r) then return end
                         if cfg.AutoChest and stepAutoChest() then return end
@@ -1354,7 +1404,8 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false
+    huntTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
 end
@@ -1774,6 +1825,7 @@ local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
+    {key="AutoHunt",label="AutoHunt (Bear/Alpha Wolf)"},
     {key="AutoChest",label="AutoChest (Open All)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Coal/Fuel/Oil)"},
@@ -1786,8 +1838,8 @@ for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe") and ctx.Auto[def.key] then
-            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe"}) do
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt"}) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
@@ -1796,7 +1848,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,788,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,820,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -1805,11 +1857,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,822),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,854),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,866)
+farmPanel.CanvasSize=UDim2.fromOffset(0,898)
 
 -- Status footer
 local status=make("TextLabel",panel,{
