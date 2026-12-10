@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.43"
+local VERSION="1.0.0-dev.44"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1349,11 +1349,11 @@ ctx.Connect(RunService.Heartbeat,function()
     if huntTarget then
         local mp=ctx.Position(huntTarget)
         if mp then
-            local hoverPos=mp+Vector3.new(0,10,0)
+            local hoverPos=mp+Vector3.new(0,20,0)
             c:PivotTo(c:GetPivot()+(hoverPos-r.Position))
             r.AssemblyLinearVelocity=Vector3.zero
             r.AssemblyAngularVelocity=Vector3.zero
-            ctx.AutoInfo="AutoHunt: hovering +10 over "..huntTarget.Name
+            ctx.AutoInfo="AutoHunt: hovering +20 over "..huntTarget.Name
         end
     else
         ctx.AutoInfo="AutoHunt: no Bear / Alpha Wolf on map"
