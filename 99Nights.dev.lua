@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.38"
+local VERSION="1.0.0-dev.39"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -172,6 +172,8 @@ local function landmarkPos(x)
         if ok and typeof(cf)=="CFrame" and cf.Position.Magnitude>1 then return cf.Position end
     end
 end
+local landmarkIds=setmetatable({},{__mode="k"})
+local landmarkCounts={}
 local function landmarkCandidates()
     local _,_,r=character()
     local rows={}
@@ -182,7 +184,13 @@ local function landmarkCandidates()
         local p=landmarkPos(x)
         if not p then return end
         seen[x]=true
-        table.insert(rows,{item=x,name=x.Name,pos=p,distance=(p-r.Position).Magnitude,rank=landmarkRank(x.Name)})
+        if not landmarkIds[x] then
+            landmarkCounts[x.Name]=(landmarkCounts[x.Name] or 0)+1
+            landmarkIds[x]=landmarkCounts[x.Name]
+        end
+        local isRift=string.find(string.lower(x.Name),"rift",1,true)~=nil
+        local dispName=(isRift or (landmarkCounts[x.Name] or 0)>1) and (x.Name.." #"..tostring(landmarkIds[x])) or x.Name
+        table.insert(rows,{item=x,name=dispName,pos=p,distance=(p-r.Position).Magnitude,rank=landmarkRank(x.Name)})
     end
     local landmarks=resolve({"Map","Landmarks"})
     if landmarks then
