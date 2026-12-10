@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.40"
+local VERSION="1.0.0-dev.41"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -412,7 +412,7 @@ return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
 local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,BringItems=false,
-    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true}}
+    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true,Flower=true}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM READY"
 ctx.TreeDebug="TREE READY"
@@ -444,6 +444,7 @@ local lastHit=setmetatable({},{__mode="k"})
 local lastCollect=setmetatable({},{__mode="k"})
 local lastPlant=setmetatable({},{__mode="k"})
 local lastBring=setmetatable({},{__mode="k"})
+local lastFlower=setmetatable({},{__mode="k"})
 local queued,queuedAt
 local treeCalls,treeRejected,treeClicks=0,0,0
 local seq=math.floor(os.time()*1000)+math.floor((os.clock()%1)*1000)
@@ -798,9 +799,37 @@ local function step()
     elseif (cfg.ChopAura or cfg.KillAura or cfg.FastChop) and not weapon then
         ctx.FarmInfo="Equip a supported melee tool"
     end
+local function pickFlowers(r,now)
+    local rf=remote("RequestPickFlower")
+    if not rf or not r then return end
+    local maxD=radius()
+    local map=folder(workspace,"Map")
+    local containers={folder(map,"Foliage"),folder(map,"Flowers"),folder(workspace,"Items"),folder(workspace,"Flowers")}
+    local picked=0
+    for _,cont in ipairs(containers) do
+        if cont then
+            for _,x in ipairs(cont:GetChildren()) do
+                if picked>=6 then return end
+                if (not lastFlower[x] or now-lastFlower[x]>=1.5) and string.find(string.lower(x.Name),"flower",1,true) then
+                    local p=itemPosition(x)
+                    if p and (p-r.Position).Magnitude<=maxD then
+                        lastFlower[x]=now
+                        picked=picked+1
+                        task.spawn(function()
+                            pcall(function() rf:InvokeServer(x) end)
+                        end)
+                    end
+                end
+            end
+        end
+    end
+end
     if cfg.BringItems and ctx.Alive then bringItems(r,now) end
     if cfg.AutoPlant and ctx.Alive then plant(c,r,now) end
-    if cfg.AutoCollect and ctx.Alive then collect(c,r,now) end
+    if cfg.AutoCollect and ctx.Alive then
+        collect(c,r,now)
+        if cfg.Filter.Flower then pickFlowers(r,now) end
+    end
 end
 ctx.FarmStep=step
 local function queueTree(part)
@@ -1707,7 +1736,7 @@ function ctx.ApplyProfileInputs(data)
     priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
 end
 
-for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare"}) do
+for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare","Flower"}) do
     local x=8+((i-1)%2)*176
     local y=238+math.floor((i-1)/2)*32
     groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
@@ -1718,12 +1747,12 @@ for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pe
 end
 
 local farmInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,370),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,402),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.text,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="FARM READY"
 })
 corner(farmInfo,6)
 local treeInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,412),Size=UDim2.fromOffset(344,44),
+    Position=UDim2.fromOffset(8,444),Size=UDim2.fromOffset(344,44),
     BackgroundColor3=C.card,TextColor3=C.muted,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="TREE READY"
 })
 corner(treeInfo,6)
@@ -1741,7 +1770,7 @@ local autoDefs={
     {key="AutoRecipe",label="AutoRecipe (Hunt & Loot)"},
 }
 for i,def in ipairs(autoDefs) do
-    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,464+(i-1)*32,344,28,C.card,function()
+    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
         if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe") and ctx.Auto[def.key] then
@@ -1754,7 +1783,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,756,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,788,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -1763,11 +1792,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,790),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,822),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,834)
+farmPanel.CanvasSize=UDim2.fromOffset(0,866)
 
 -- Status footer
 local status=make("TextLabel",panel,{
