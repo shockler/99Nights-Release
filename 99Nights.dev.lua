@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.45"
+local VERSION="1.0.0-dev.46"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1410,6 +1410,30 @@ local function stepAutoStronghold(c,r)
             if d then table.insert(doorOrder,{model=d,isEntry=false}) end
         end
     end
+    local function triggerFloor1()
+        local entry=func and folder(func,"EntryDoors")
+        local f1=doorsFolder and folder(doorsFolder,"LockedDoorsFloor1")
+        local ep=entry and ctx.Position(entry)
+        local f1p=f1 and ctx.Position(f1)
+        local insidePos=nil
+        if f1p and ep then
+            insidePos=ep:Lerp(f1p,0.75)+Vector3.new(0,3,0)
+        elseif f1p then
+            insidePos=f1p+Vector3.new(0,3,0)
+        elseif ep then
+            local dir=(shPos-ep)
+            dir=Vector3.new(dir.X,0,dir.Z)
+            dir=(dir.Magnitude>0.1 and dir.Unit or Vector3.new(0,0,1))
+            insidePos=ep+dir*20+Vector3.new(0,3,0)
+        else
+            insidePos=shPos+Vector3.new(0,3,0)
+        end
+        ctx.AutoInfo="Stronghold: entering Floor 1 to spawn Cultists"
+        ctx.TeleportPos(insidePos,"Stronghold Floor 1")
+        local _,hum=ctx.Character()
+        if hum and f1p then pcall(function() hum:MoveTo(f1p) end) end
+        task.wait(1.5)
+    end
     for _,entry in ipairs(doorOrder) do
         local pr=entry.model:FindFirstChildWhichIsA("ProximityPrompt",true)
         if pr and pr.Enabled==true then
@@ -1421,18 +1445,19 @@ local function stepAutoStronghold(c,r)
                 task.wait(0.25)
                 openStrongholdDoor(entry.model,pr)
                 task.wait(0.4)
-                if entry.isEntry and doorsFolder then
-                    local f1=folder(doorsFolder,"LockedDoorsFloor1")
-                    local f1p=f1 and ctx.Position(f1)
-                    if f1p then
-                        ctx.AutoInfo="Stronghold: triggering Floor 1 spawns"
-                        ctx.TeleportPos(f1p+Vector3.new(0,3,0),"Stronghold Floor 1")
-                        task.wait(0.6)
-                    end
+                if entry.isEntry then
+                    triggerFloor1()
                 end
                 return true
             end
         end
+    end
+    -- If EntryDoors is already open but LockedDoorsFloor1 is still locked & no enemies yet, walk inside Floor 1 once to trigger spawns
+    local f1Door=doorsFolder and folder(doorsFolder,"LockedDoorsFloor1")
+    local f1Prompt=f1Door and f1Door:FindFirstChildWhichIsA("ProximityPrompt",true)
+    if f1Door and (not f1Prompt or f1Prompt.Enabled==false) and not shReturned then
+        triggerFloor1()
+        if findStrongholdEnemy(shPos,r) then return true end
     end
 
     -- 3. Loot Stronghold Diamond & Ruby chests + Diamonds
