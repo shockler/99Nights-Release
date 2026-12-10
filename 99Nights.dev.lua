@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.44"
+local VERSION="1.0.0-dev.45"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -910,7 +910,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false}
+local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 ctx.RecipeNames={"Thorn Body","Chainsaw","Boar Helmet","Axe Trim Kit","Armour Trim Kit","Obsidiron Boots","Obsidiron Chest"}
@@ -1336,13 +1336,176 @@ local function findNearestBearOrAlpha(r)
     end
     return best
 end
+local shTarget=nil
+local function getStronghold()
+    local map=folder(workspace,"Map")
+    local lm=folder(map,"Landmarks")
+    return folder(lm,"Stronghold")
+end
+local function isStrongholdEnemy(x,shPos)
+    if not x or not x:IsA("Model") or not x:IsDescendantOf(workspace) then return false end
+    if x:GetAttribute("Dead")~=nil or x:GetAttribute("Tamed")~=nil then return false end
+    local h=x:FindFirstChildOfClass("Humanoid")
+    if h and h.Health<=0 then return false end
+    local l=string.lower(x.Name)
+    if not (string.find(l,"cultist",1,true) or x:HasTag("NPC")) then return false end
+    local p=ctx.Position(x)
+    return p~=nil and (p-shPos).Magnitude<=140
+end
+local function findStrongholdEnemy(shPos,r)
+    local chars=folder(workspace,"Characters")
+    if not chars or not r then return nil end
+    local best,bestDist=nil,math.huge
+    for _,x in ipairs(chars:GetChildren()) do
+        if isStrongholdEnemy(x,shPos) then
+            local p=ctx.Position(x)
+            if p then
+                local d=(p-r.Position).Magnitude
+                if d<bestDist then best,bestDist=x,d end
+            end
+        end
+    end
+    return best
+end
+local function openStrongholdDoor(doorModel,prompt)
+    local toggleDoor=remote("ToggleDoor")
+    if prompt and type(fireproximityprompt)=="function" then
+        pcall(fireproximityprompt,prompt)
+    end
+    if toggleDoor and doorModel then
+        pcall(function() toggleDoor:FireServer("FireAllClients",doorModel,true) end)
+    end
+end
+local shReturned=false
+local function stepAutoStronghold(c,r)
+    local sh=getStronghold()
+    if not sh then ctx.AutoInfo="Stronghold: not found on map"; return false end
+    local shPos=ctx.Position(sh)
+    if not shPos then
+        local ok,cf=pcall(function() return sh:GetPivot() end)
+        if ok and typeof(cf)=="CFrame" then shPos=cf.Position end
+    end
+    if not shPos then return false end
+
+    -- 1. If enemies are alive in Stronghold, let Heartbeat hover handle them
+    local enemy=findStrongholdEnemy(shPos,r)
+    if enemy then
+        shTarget=enemy
+        shReturned=false
+        return true
+    end
+    shTarget=nil
+
+    -- 2. Check for openable doors in Stronghold (ordered by Y ascending: Entry -> Floor 1 -> Floor 2 -> Floor 3)
+    local func=folder(sh,"Functional")
+    local doorsFolder=folder(func,"Doors")
+    local doorOrder={}
+    if func then
+        local entry=folder(func,"EntryDoors")
+        if entry then table.insert(doorOrder,{model=entry,isEntry=true}) end
+    end
+    if doorsFolder then
+        for _,name in ipairs({"LockedDoorsFloor1","LockedDoorsFloor2","LockedDoorsFloor3"}) do
+            local d=folder(doorsFolder,name)
+            if d then table.insert(doorOrder,{model=d,isEntry=false}) end
+        end
+    end
+    for _,entry in ipairs(doorOrder) do
+        local pr=entry.model:FindFirstChildWhichIsA("ProximityPrompt",true)
+        if pr and pr.Enabled==true then
+            local dp=ctx.Position(pr.Parent) or ctx.Position(entry.model)
+            if dp then
+                shReturned=false
+                ctx.AutoInfo="Stronghold: opening "..entry.model.Name
+                ctx.TeleportPos(dp+Vector3.new(0,3,0),entry.model.Name)
+                task.wait(0.25)
+                openStrongholdDoor(entry.model,pr)
+                task.wait(0.4)
+                if entry.isEntry and doorsFolder then
+                    local f1=folder(doorsFolder,"LockedDoorsFloor1")
+                    local f1p=f1 and ctx.Position(f1)
+                    if f1p then
+                        ctx.AutoInfo="Stronghold: triggering Floor 1 spawns"
+                        ctx.TeleportPos(f1p+Vector3.new(0,3,0),"Stronghold Floor 1")
+                        task.wait(0.6)
+                    end
+                end
+                return true
+            end
+        end
+    end
+
+    -- 3. Loot Stronghold Diamond & Ruby chests + Diamonds
+    local items=folder(workspace,"Items")
+    if items then
+        for _,x in ipairs(items:GetChildren()) do
+            local l=string.lower(x.Name)
+            if (string.find(l,"diamond",1,true) or string.find(l,"ruby",1,true)) and string.find(l,"chest",1,true) and not ctx.Confirmed[x] then
+                local cp=ctx.Position(x)
+                if cp and (cp-shPos).Magnitude<=140 then
+                    shReturned=false
+                    ctx.Confirmed[x]=true
+                    ctx.AutoInfo="Stronghold: opening "..x.Name
+                    if ctx.Teleport(x) then
+                        task.wait(0.25)
+                        safeInvoke(remote("RequestOpenItemChest"),x)
+                        task.wait(0.6)
+                    end
+                    return true
+                end
+            end
+        end
+        for _,x in ipairs(items:GetChildren()) do
+            if string.find(string.lower(x.Name),"diamond",1,true) and not string.find(string.lower(x.Name),"chest",1,true) then
+                local dp=ctx.Position(x)
+                if dp and (dp-shPos).Magnitude<=140 then
+                    ctx.AutoInfo="Stronghold: collecting Diamond"
+                    ctx.TeleportPos(dp+Vector3.new(0,3,0),"Diamond")
+                    task.wait(0.2)
+                    safeInvoke(remote("RequestTakeDiamonds"),x)
+                    return true
+                end
+            end
+        end
+    end
+
+    -- 4. Cleared! Return to CampFire and wait for 20m reset
+    if not shReturned then
+        shReturned=true
+        pcall(ctx.Camp)
+    end
+    ctx.AutoInfo="Stronghold: cleared! Waiting for next 20m reset"
+    return false
+end
+
 ctx.Connect(RunService.Heartbeat,function()
-    if not ctx.Alive or not cfg.AutoHunt or game.PlaceId~=126509999114328 then
-        huntTarget=nil
+    if not ctx.Alive or game.PlaceId~=126509999114328 then
+        huntTarget=nil; shTarget=nil
         return
     end
     local c,h,r=ctx.Character()
     if not c or not h or not r then return end
+    if cfg.AutoStronghold and shTarget then
+        local sh=getStronghold()
+        local shPos=sh and (ctx.Position(sh) or (select(2,pcall(function() return sh:GetPivot().Position end))))
+        if shPos and isStrongholdEnemy(shTarget,shPos) then
+            local mp=ctx.Position(shTarget)
+            if mp then
+                local hoverPos=mp+Vector3.new(0,14,0)
+                c:PivotTo(c:GetPivot()+(hoverPos-r.Position))
+                r.AssemblyLinearVelocity=Vector3.zero
+                r.AssemblyAngularVelocity=Vector3.zero
+                ctx.AutoInfo="Stronghold: clearing "..shTarget.Name
+            end
+        else
+            shTarget=nil
+        end
+        return
+    end
+    if not cfg.AutoHunt then
+        huntTarget=nil
+        return
+    end
     if not isTargetBearOrAlpha(huntTarget) then
         huntTarget=findNearestBearOrAlpha(r)
     end
@@ -1378,10 +1541,11 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe then
+                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe or cfg.AutoStronghold then
                     local ok,err=pcall(function()
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoHunt then return end
+                        if cfg.AutoStronghold and stepAutoStronghold(c,r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
                         if cfg.AutoLoot and stepAutoLoot(c,r) then return end
                         if cfg.AutoChest and stepAutoChest() then return end
@@ -1404,8 +1568,8 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false
-    huntTarget=nil
+    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
+    huntTarget=nil; shTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
 end
@@ -1825,6 +1989,7 @@ local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
+    {key="AutoStronghold",label="AutoStronghold (Diamond)"},
     {key="AutoHunt",label="AutoHunt (Bear/Alpha Wolf)"},
     {key="AutoChest",label="AutoChest (Open All)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
@@ -1838,8 +2003,8 @@ for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt") and ctx.Auto[def.key] then
-            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt"}) do
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold"}) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
@@ -1848,7 +2013,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,820,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,852,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -1857,11 +2022,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,854),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,886),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,898)
+farmPanel.CanvasSize=UDim2.fromOffset(0,930)
 
 -- Status footer
 local status=make("TextLabel",panel,{
