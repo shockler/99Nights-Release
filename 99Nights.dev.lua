@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.39"
+local VERSION="1.0.0-dev.40"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1559,7 +1559,7 @@ button(panel,"Reset Chests",292,76,84,28,C.card,function()
     table.clear(ctx.Confirmed); ctx.Refresh(); ctx.Say("Visited chests reset")
 end)
 
--- 7 Tabs
+-- 8 Tabs
 local tabButtons={}
 local tabDefs={
     {id="items",label="Items"},
@@ -1569,10 +1569,11 @@ local tabDefs={
     {id="players",label="Plrs"},
     {id="farm",label="Farm"},
     {id="saves",label="Saves"},
+    {id="quest",label="Quest"},
 }
 for i,t in ipairs(tabDefs) do
-    local x=10+(i-1)*53
-    tabButtons[t.id]=button(panel,t.label,x,110,49,28,C.card,function()
+    local x=10+(i-1)*46
+    tabButtons[t.id]=button(panel,t.label,x,110,43,28,C.card,function()
         activeTab=t.id; ctx.Refresh()
     end)
 end
@@ -1619,6 +1620,58 @@ button(savesPanel,"SAVE",280,8,78,30,C.green,function()
     ctx.Say("Saved: "..label)
     ctx.Refresh()
 end)
+
+-- Quest checklist panel (left list + right detail)
+local QUESTS={
+    {name="Vegetarian",desc="Survive 99 Days without eating any Meat."},
+    {name="Self-Preservation",desc="Survive 99 Days without rescuing any of the Missing Children."},
+    {name="Mastery",desc="Unlock all fire tiers, rescue all 4 of the missing kids, unlock all crafting tiers and finish all the Pelt Trader's requests before reaching 99 days."},
+    {name="Dueling",desc="Defeat all waves of enemies in the Fight Pit."},
+    {name="Blessing II",desc="Activate all blessings in the world. This can be done in the caves."},
+    {name="Homemaking",desc="Place over 50 pieces of furniture at your base in one game."},
+    {name="Botany",desc="Revive the tree in the fairy biome. Its roots are thirsty."},
+    {name="Pathfinding",desc="Enter the Hedge Maze and escape it alive."},
+    {name="Hunting",desc="Complete all of the Pelt Trader's quests."},
+    {name="Taming",desc="Use a Taming Flute to tame an animal."},
+    {name="Gardening",desc="Buy a box of Seeds from the Fairy."},
+    {name="Free Throwing",desc="Shoot a basketball through a basketball hoop."},
+    {name="Beastmaster",desc="Defeat the Frog King."},
+}
+local selectedQuestIdx=1
+local questPanel=make("Frame",panel,{
+    Position=UDim2.fromOffset(10,146),Size=UDim2.fromOffset(366,294),
+    BackgroundColor3=C.input,Visible=false
+})
+corner(questPanel,8)
+local questList=make("ScrollingFrame",questPanel,{
+    Position=UDim2.fromOffset(6,6),Size=UDim2.fromOffset(176,282),
+    BackgroundTransparency=1,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=4
+})
+local questDetail=make("Frame",questPanel,{
+    Position=UDim2.fromOffset(188,6),Size=UDim2.fromOffset(172,282),
+    BackgroundColor3=C.card
+})
+corner(questDetail,8)
+local questTitleLbl=make("TextLabel",questDetail,{
+    Position=UDim2.fromOffset(10,10),Size=UDim2.fromOffset(152,24),BackgroundTransparency=1,
+    TextColor3=Color3.fromRGB(250,204,21),TextXAlignment=Enum.TextXAlignment.Left,
+    Font=Enum.Font.GothamBold,TextSize=14,Text=""
+})
+local questStateLbl=make("TextLabel",questDetail,{
+    Position=UDim2.fromOffset(10,36),Size=UDim2.fromOffset(152,20),BackgroundTransparency=1,
+    TextColor3=C.amber,TextXAlignment=Enum.TextXAlignment.Left,
+    Font=Enum.Font.GothamBold,TextSize=11,Text=""
+})
+local questDescLbl=make("TextLabel",questDetail,{
+    Position=UDim2.fromOffset(10,64),Size=UDim2.fromOffset(152,180),BackgroundTransparency=1,
+    TextColor3=C.text,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+    TextWrapped=true,Font=Enum.Font.Gotham,TextSize=12,Text=""
+})
+local questProgLbl=make("TextLabel",questDetail,{
+    Position=UDim2.fromOffset(10,252),Size=UDim2.fromOffset(152,22),BackgroundTransparency=1,
+    TextColor3=C.muted,TextXAlignment=Enum.TextXAlignment.Left,
+    Font=Enum.Font.GothamBold,TextSize=11,Text=""
+})
 
 -- Farm controls
 local farmButtons={}
@@ -1733,6 +1786,7 @@ local function refresh()
     list.Visible=(activeTab=="items" or activeTab=="chests" or activeTab=="kids" or activeTab=="map" or activeTab=="players")
     farmPanel.Visible=(activeTab=="farm")
     savesPanel.Visible=(activeTab=="saves")
+    questPanel.Visible=(activeTab=="quest")
 
     for name,b in pairs(farmButtons) do
         local on=ctx.Farm[name]==true
@@ -1759,6 +1813,36 @@ local function refresh()
     end
 
     if activeTab=="farm" then return end
+
+    if activeTab=="quest" then
+        for _,x in ipairs(questList:GetChildren()) do x:Destroy() end
+        local doneCount=0
+        for i,q in ipairs(QUESTS) do
+            local done=ctx.CompletedQuests and ctx.CompletedQuests[q.name]==true
+            if done then doneCount=doneCount+1 end
+            local y=(i-1)*32
+            button(questList,done and "✓" or "",0,y,26,28,done and C.green or C.card,function()
+                if not ctx.CompletedQuests then ctx.CompletedQuests={} end
+                ctx.CompletedQuests[q.name]=not (ctx.CompletedQuests[q.name]==true)
+                if ctx.SaveProfile then ctx.SaveProfile() end
+                ctx.Refresh()
+            end)
+            local rowBg=(selectedQuestIdx==i) and C.accent or C.card
+            button(questList,q.name,30,y,140,28,rowBg,function()
+                selectedQuestIdx=i
+                ctx.Refresh()
+            end)
+        end
+        questList.CanvasSize=UDim2.fromOffset(0,#QUESTS*32)
+        local cur=QUESTS[selectedQuestIdx] or QUESTS[1]
+        local curDone=ctx.CompletedQuests and ctx.CompletedQuests[cur.name]==true
+        questTitleLbl.Text=cur.name
+        questStateLbl.Text=curDone and "STATUS: DONE ✓" or "STATUS: NOT DONE"
+        questStateLbl.TextColor3=curDone and C.green or C.amber
+        questDescLbl.Text=cur.desc
+        questProgLbl.Text=string.format("Completed: %d / %d",doneCount,#QUESTS)
+        return
+    end
 
     if activeTab=="saves" then
         for _,x in ipairs(savesList:GetChildren()) do x:Destroy() end
@@ -1906,7 +1990,7 @@ local player=players.LocalPlayer
 while not player do task.wait(0.1); player=players.LocalPlayer end
 local pg=player:WaitForChild("PlayerGui")
 local ctx={Alive=true,Ready=false,Version=VERSION,Player=player,Connections={},
-    Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,SavedLocations={},
+    Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,SavedLocations={},CompletedQuests={},
     Priority={["Good Axe"]=true,["Strong Axe"]=true,["Chainsaw"]=true,["Good Sack"]=true,["Giant Sack"]=true,["Coal"]=true,["Fuel Canister"]=true,["Oil Barrel"]=true,["Iron Body"]=true,["Thorn Body"]=true}}
 ctx.Say=function(s) warn(s) end
 ctx.SpeedText=function() return "" end
@@ -1944,6 +2028,7 @@ function ctx.SaveProfile()
         Farm=ctx.Farm,
         Auto=ctx.Auto,
         SavedLocations=pins,
+        CompletedQuests=ctx.CompletedQuests,
     }
     return pcall(function() writefile(profileFile,Http:JSONEncode(data)) end)
 end
@@ -1970,6 +2055,12 @@ function ctx.LoadProfile()
             if type(e)=="table" and type(e.x)=="number" and type(e.y)=="number" and type(e.z)=="number" then
                 table.insert(ctx.SavedLocations,{label=tostring(e.label or "Pin"),pos=Vector3.new(e.x,e.y,e.z)})
             end
+        end
+    end
+    if type(data.CompletedQuests)=="table" then
+        table.clear(ctx.CompletedQuests)
+        for k,v in pairs(data.CompletedQuests) do
+            if type(v)=="boolean" then ctx.CompletedQuests[k]=v end
         end
     end
     if ctx.ApplyProfileInputs then ctx.ApplyProfileInputs(data) end
