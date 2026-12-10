@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.37"
+local VERSION="1.0.0-dev.38"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -151,7 +151,7 @@ local function nextChest()
 end
 
 local landmarkKeywords={
-    {kw="stronghold",rank=1},{kw="cultistking",rank=1},{kw="cultist king",rank=1},
+    {kw="rift",rank=1},{kw="stronghold",rank=1},{kw="cultistking",rank=1},{kw="cultist king",rank=1},
     {kw="workshop",rank=1},{kw="anvil",rank=1},
     {kw="temple",rank=2},{kw="volcan",rank=2},{kw="mothership",rank=2},{kw="ufo",rank=2},
     {kw="maze",rank=2},{kw="frog",rank=2},{kw="cavern",rank=2},{kw="trader",rank=2},
@@ -188,11 +188,22 @@ local function landmarkCandidates()
     if landmarks then
         for _,x in ipairs(landmarks:GetChildren()) do add(x) end
     end
+    local riftsFolder=workspace:FindFirstChild("Rifts") or resolve({"Map","Rifts"})
+    if riftsFolder then
+        for _,x in ipairs(riftsFolder:GetChildren()) do add(x) end
+    end
     local map=workspace:FindFirstChild("Map")
     if map then
         for _,x in ipairs(map:GetChildren()) do
             if x.Name~="Foliage" and x.Name~="Landmarks" and landmarkRank(x.Name)<=3 then
                 add(x)
+            end
+        end
+    end
+    for _,container in ipairs({workspace,workspace:FindFirstChild("Items")}) do
+        if container then
+            for _,x in ipairs(container:GetChildren()) do
+                if string.find(string.lower(x.Name),"rift",1,true) then add(x) end
             end
         end
     end
