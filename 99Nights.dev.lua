@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.48"
+local VERSION="1.0.0-dev.49"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -106,17 +106,19 @@ end
 local function chestInfo(name)
     local l=string.lower(name or "")
     if string.find(l,"stronghold",1,true) or string.find(l,"diamond",1,true) then return 1,"DIAMOND" end
-    if string.find(l,"ruby",1,true) or string.find(l,"strong chest",1,true) or string.find(l,"corrupt",1,true) then return 1,"RUBY" end
-    if string.find(l,"gold",1,true) then return 2,"GOLD" end
-    if string.find(l,"obsidiron",1,true) or string.find(l,"alien",1,true) or string.find(l,"vampire",1,true)
-        or string.find(l,"frog",1,true) or string.find(l,"jungle",1,true) or string.find(l,"spooky",1,true)
-        or string.find(l,"lid",1,true) then return 2,"EXCLUS" end
-    if string.find(l,"infernal",1,true) or string.find(l,"volcan",1,true) or string.find(l,"vine",1,true)
-        or string.find(l,"ice",1,true) or string.find(l,"cold",1,true) or string.find(l,"stone",1,true) then return 3,"BIOME" end
-    if string.find(l,"legend",1,true) or string.find(l,"chest6",1,true) or string.find(l,"chest5",1,true) then return 3,"LEGEND" end
-    if string.find(l,"iron",1,true) or string.find(l,"chest4",1,true) or string.find(l,"chest3",1,true) then return 4,"IRON" end
-    if string.find(l,"good",1,true) or string.find(l,"chest2",1,true) then return 5,"GOOD" end
-    return 6,"COMMON"
+    if string.find(l,"ruby",1,true) or string.find(l,"strong chest",1,true) or string.find(l,"corrupt",1,true) then return 2,"RUBY" end
+    if string.find(l,"gold",1,true) then return 3,"GOLD" end
+    if string.find(l,"jungle",1,true) or string.find(l,"vine",1,true) then return 4,"JUNGLE" end
+    if string.find(l,"alien",1,true) then return 5,"ALIEN" end
+    if string.find(l,"obsidiron",1,true) or string.find(l,"vampire",1,true)
+        or string.find(l,"frog",1,true) or string.find(l,"spooky",1,true)
+        or string.find(l,"lid",1,true) then return 6,"EXCLUS" end
+    if string.find(l,"infernal",1,true) or string.find(l,"volcan",1,true)
+        or string.find(l,"ice",1,true) or string.find(l,"cold",1,true) or string.find(l,"stone",1,true) then return 7,"BIOME" end
+    if string.find(l,"legend",1,true) or string.find(l,"chest6",1,true) or string.find(l,"chest5",1,true) then return 8,"LEGEND" end
+    if string.find(l,"iron",1,true) or string.find(l,"chest4",1,true) or string.find(l,"chest3",1,true) then return 9,"IRON" end
+    if string.find(l,"good",1,true) or string.find(l,"chest2",1,true) then return 10,"GOOD" end
+    return 11,"COMMON"
 end
 local function candidates(wantChest)
     local items=workspace:FindFirstChild("Items")
@@ -2229,10 +2231,68 @@ local function refresh()
         end)
         yOffset=yOffset+36
     end
+    if activeTab=="chests" then
+        local rows=candidates(true)
+        if #rows==0 then
+            make("TextLabel",list,{
+                Text="No unvisited chests found.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+            })
+            list.CanvasSize=UDim2.fromOffset(0,50)
+            return
+        end
+        if not ctx._chestOpen then
+            ctx._chestOpen={DIAMOND=true,RUBY=true,GOLD=true}
+        end
+        local catOrder={"DIAMOND","RUBY","GOLD","JUNGLE","ALIEN","EXCLUS","BIOME","LEGEND","IRON","GOOD","COMMON"}
+        local catColor={
+            DIAMOND=Color3.fromRGB(29,78,216),RUBY=Color3.fromRGB(185,28,28),GOLD=Color3.fromRGB(161,98,7),
+            JUNGLE=Color3.fromRGB(21,128,61),ALIEN=Color3.fromRGB(15,118,110),EXCLUS=Color3.fromRGB(126,34,206),
+            BIOME=Color3.fromRGB(88,28,135),LEGEND=Color3.fromRGB(109,40,217),
+            IRON=Color3.fromRGB(71,85,105),GOOD=Color3.fromRGB(51,65,85),COMMON=Color3.fromRGB(38,48,66),
+        }
+        local grouped={}
+        for _,row in ipairs(rows) do
+            local tag=row.tag or "COMMON"
+            if not grouped[tag] then grouped[tag]={} end
+            table.insert(grouped[tag],row)
+        end
+        local y=6
+        for _,tag in ipairs(catOrder) do
+            local itemsInCat=grouped[tag]
+            if itemsInCat and #itemsInCat>0 then
+                local open=ctx._chestOpen[tag]==true
+                local hdr=string.format("%s  %s (%d)",open and "▼" or "▶",tag,#itemsInCat)
+                button(list,hdr,6,y,348,28,catColor[tag] or C.card,function()
+                    ctx._chestOpen[tag]=not (ctx._chestOpen[tag]==true)
+                    ctx.Refresh()
+                end)
+                y=y+32
+                if open then
+                    for _,row in ipairs(itemsInCat) do
+                        local x=row.item
+                        local label=string.format("   %s  •  %.0f studs",x.Name,row.distance)
+                        button(list,label,14,y,340,26,C.card,function()
+                            if teleport(x) then
+                                ctx.Selected=x
+                                ctx.Confirmed[x]=true
+                                ctx.Refresh()
+                            end
+                        end)
+                        y=y+30
+                    end
+                end
+            end
+        end
+        list.CanvasSize=UDim2.fromOffset(0,y+6)
+        return
+    end
+
     local rows=activeTab=="kids" and ctx.KidCandidates()
         or (activeTab=="map" and (ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}))
         or (activeTab=="players" and (ctx.PlayerCandidates and ctx.PlayerCandidates() or {}))
-        or candidates(activeTab=="chests")
+        or candidates(false)
     if (activeTab=="kids" or activeTab=="map" or activeTab=="players") and #rows==0 then
         make("TextLabel",list,{
             Text=activeTab=="players" and "No other players in server." or "No loaded entries yet. Click Scan Map or explore, then recheck.",TextWrapped=true,
