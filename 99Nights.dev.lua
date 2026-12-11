@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.49"
+local VERSION="1.0.0-dev.50"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -2224,22 +2224,36 @@ local function refresh()
 
     for _,x in ipairs(list:GetChildren()) do x:Destroy() end
     local yOffset=6
-    if activeTab=="kids" or activeTab=="map" then
-        local scanLabel=activeTab=="kids" and "Scan Map (Find Missing Kids)" or "Scan Map (Find Landmarks)"
-        button(list,scanLabel,6,yOffset,348,30,C.accent,function()
+    if activeTab=="kids" then
+        button(list,"Scan Map (Find Missing Kids)",6,yOffset,348,30,C.accent,function()
             if ctx.ScanKidsMap then ctx.ScanKidsMap() end
         end)
         yOffset=yOffset+36
     end
+
     if activeTab=="chests" then
-        local rows=candidates(true)
-        if #rows==0 then
+        button(list,"Scan Chests",6,6,348,30,C.accent,function()
+            ctx._chestRows=candidates(true)
+            ctx.Say("Scanned "..tostring(#ctx._chestRows).." chests")
+            ctx.Refresh()
+        end)
+        local rows=ctx._chestRows
+        if not rows then
             make("TextLabel",list,{
-                Text="No unvisited chests found.",TextWrapped=true,
-                Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                Text="Click 'Scan Chests' above to scan.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
                 TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
             })
-            list.CanvasSize=UDim2.fromOffset(0,50)
+            list.CanvasSize=UDim2.fromOffset(0,90)
+            return
+        end
+        if #rows==0 then
+            make("TextLabel",list,{
+                Text="No chests in list. Click 'Scan Chests' to rescan.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+            })
+            list.CanvasSize=UDim2.fromOffset(0,90)
             return
         end
         if not ctx._chestOpen then
@@ -2253,12 +2267,12 @@ local function refresh()
             IRON=Color3.fromRGB(71,85,105),GOOD=Color3.fromRGB(51,65,85),COMMON=Color3.fromRGB(38,48,66),
         }
         local grouped={}
-        for _,row in ipairs(rows) do
+        for idx,row in ipairs(rows) do
             local tag=row.tag or "COMMON"
             if not grouped[tag] then grouped[tag]={} end
-            table.insert(grouped[tag],row)
+            table.insert(grouped[tag],{row=row,idx=idx})
         end
-        local y=6
+        local y=42
         for _,tag in ipairs(catOrder) do
             local itemsInCat=grouped[tag]
             if itemsInCat and #itemsInCat>0 then
@@ -2270,13 +2284,17 @@ local function refresh()
                 end)
                 y=y+32
                 if open then
-                    for _,row in ipairs(itemsInCat) do
+                    for _,entry in ipairs(itemsInCat) do
+                        local row=entry.row
                         local x=row.item
                         local label=string.format("   %s  •  %.0f studs",x.Name,row.distance)
                         button(list,label,14,y,340,26,C.card,function()
                             if teleport(x) then
                                 ctx.Selected=x
                                 ctx.Confirmed[x]=true
+                                for k,rItem in ipairs(ctx._chestRows) do
+                                    if rItem.item==x then table.remove(ctx._chestRows,k); break end
+                                end
                                 ctx.Refresh()
                             end
                         end)
@@ -2289,11 +2307,118 @@ local function refresh()
         return
     end
 
+    if activeTab=="map" then
+        button(list,"Scan Map (Landmarks & Rifts)",6,6,348,30,C.accent,function()
+            ctx._mapRows=ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}
+            ctx.Say("Scanned "..tostring(#ctx._mapRows).." landmarks")
+            ctx.Refresh()
+        end)
+        local rows=ctx._mapRows
+        if not rows then
+            make("TextLabel",list,{
+                Text="Click 'Scan Map' above to scan landmarks & rifts.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+            })
+            list.CanvasSize=UDim2.fromOffset(0,90)
+            return
+        end
+        if #rows==0 then
+            make("TextLabel",list,{
+                Text="No landmarks found. Explore or click 'Scan Map' again.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+            })
+            list.CanvasSize=UDim2.fromOffset(0,90)
+            return
+        end
+        if not ctx._mapOpen then ctx._mapOpen={RIFT=true,KEY=true} end
+        local mapOrder={"RIFT","KEY","BIOME","OTHER"}
+        local mapColor={
+            RIFT=Color3.fromRGB(185,28,28),KEY=Color3.fromRGB(29,78,216),
+            BIOME=Color3.fromRGB(161,98,7),OTHER=Color3.fromRGB(71,85,105),
+        }
+        local grouped={}
+        for _,row in ipairs(rows) do
+            local l=string.lower(row.name or "")
+            local cat=string.find(l,"rift",1,true) and "RIFT"
+                or (row.rank==1 and "KEY" or (row.rank==2 and "BIOME" or "OTHER"))
+            if not grouped[cat] then grouped[cat]={} end
+            table.insert(grouped[cat],row)
+        end
+        local y=42
+        for _,cat in ipairs(mapOrder) do
+            local listInCat=grouped[cat]
+            if listInCat and #listInCat>0 then
+                local open=ctx._mapOpen[cat]==true
+                local hdr=string.format("%s  %s (%d)",open and "▼" or "▶",cat,#listInCat)
+                button(list,hdr,6,y,348,28,mapColor[cat] or C.card,function()
+                    ctx._mapOpen[cat]=not (ctx._mapOpen[cat]==true)
+                    ctx.Refresh()
+                end)
+                y=y+32
+                if open then
+                    for _,row in ipairs(listInCat) do
+                        local label=string.format("   %s  •  %.0f studs  •  TP",row.name,row.distance)
+                        button(list,label,14,y,340,26,C.card,function()
+                            if ctx.TeleportLandmark then ctx.TeleportLandmark(row) end
+                        end)
+                        y=y+30
+                    end
+                end
+            end
+        end
+        list.CanvasSize=UDim2.fromOffset(0,y+6)
+        return
+    end
+
+    if activeTab=="items" then
+        button(list,"Scan Items",6,6,348,30,C.accent,function()
+            ctx._itemRows=candidates(false)
+            ctx.Say("Scanned "..tostring(#ctx._itemRows).." items")
+            ctx.Refresh()
+        end)
+        local rows=ctx._itemRows
+        if not rows then
+            make("TextLabel",list,{
+                Text="Click 'Scan Items' above to scan.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+            })
+            list.CanvasSize=UDim2.fromOffset(0,90)
+            return
+        end
+        if #rows==0 then
+            make("TextLabel",list,{
+                Text="No items in list. Click 'Scan Items' to rescan.",TextWrapped=true,
+                Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
+                TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
+            })
+            list.CanvasSize=UDim2.fromOffset(0,90)
+            return
+        end
+        local y=42
+        for _,row in ipairs(rows) do
+            local x=row.item
+            local label=string.format("%s  •  %.0f studs",x.Name,row.distance)
+            button(list,label,6,y,348,28,C.card,function()
+                if teleport(x) then
+                    for k,rItem in ipairs(ctx._itemRows) do
+                        if rItem.item==x then table.remove(ctx._itemRows,k); break end
+                    end
+                    ctx.Refresh()
+                end
+            end)
+            y=y+32
+        end
+        list.CanvasSize=UDim2.fromOffset(0,y+6)
+        return
+    end
+
     local rows=activeTab=="kids" and ctx.KidCandidates()
-        or (activeTab=="map" and (ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}))
         or (activeTab=="players" and (ctx.PlayerCandidates and ctx.PlayerCandidates() or {}))
-        or candidates(false)
-    if (activeTab=="kids" or activeTab=="map" or activeTab=="players") and #rows==0 then
+        or {}
+    if #rows==0 then
         make("TextLabel",list,{
             Text=activeTab=="players" and "No other players in server." or "No loaded entries yet. Click Scan Map or explore, then recheck.",TextWrapped=true,
             Position=UDim2.fromOffset(8,yOffset),Size=UDim2.fromOffset(344,48),BackgroundTransparency=1,
@@ -2305,31 +2430,13 @@ local function refresh()
     for i,row in ipairs(rows) do
         local x=row.item
         local label=activeTab=="kids" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance)
-            or (activeTab=="map" and string.format("%s  •  %.0f studs  •  TP",row.name,row.distance))
-            or (activeTab=="players" and string.format("%s%s  •  %.0f studs  •  TP",row.dead and "[DEAD] " or "",row.name,row.distance))
-            or (activeTab=="chests" and row.tag and string.format("[%s] %s  •  %.0f studs",row.tag,x.Name,row.distance))
-            or string.format("%s  •  %.0f studs",x.Name,row.distance)
-        local rowBg=C.card
-        if activeTab=="players" and row.dead then
-            rowBg=C.red
-        elseif (activeTab=="chests" or activeTab=="map") and row.rank then
-            if row.rank==1 then rowBg=Color3.fromRGB(29,78,216)
-            elseif row.rank==2 then rowBg=Color3.fromRGB(161,98,7)
-            elseif row.rank==3 then rowBg=Color3.fromRGB(88,28,135) end
-        end
+            or string.format("%s%s  •  %.0f studs  •  TP",row.dead and "[DEAD] " or "",row.name,row.distance)
+        local rowBg=(activeTab=="players" and row.dead) and C.red or C.card
         button(list,label,6,yOffset+(i-1)*34,348,30,rowBg,function()
             if activeTab=="kids" then
                 ctx.TeleportKid(x)
-            elseif activeTab=="map" then
-                if ctx.TeleportLandmark then ctx.TeleportLandmark(row) end
             elseif activeTab=="players" then
                 if ctx.TeleportPlayer then ctx.TeleportPlayer(row) end
-            elseif teleport(x) then
-                if chest(x) then
-                    ctx.Selected=x
-                    ctx.Confirmed[x]=true
-                    ctx.Refresh()
-                end
             end
         end)
     end
