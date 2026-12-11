@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.47"
+local VERSION="1.0.0-dev.48"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -910,9 +910,10 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoHeal=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
+local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
+ctx.FollowTarget="tunglamgaubeu"
 ctx.RecipeNames={"Thorn Body","Chainsaw","Boar Helmet","Axe Trim Kit","Armour Trim Kit","Obsidiron Boots","Obsidiron Chest"}
 ctx.SelectedRecipe=ctx.RecipeNames[1]
 
@@ -1581,6 +1582,33 @@ ctx.Connect(RunService.Heartbeat,function()
     end
 end)
 
+local function stepAutoFollow(c,r)
+    local targetName=string.lower(tostring(ctx.FollowTarget or "tunglamgaubeu"))
+    local Players=game:GetService("Players")
+    local leader=nil
+    for _,p in ipairs(Players:GetPlayers()) do
+        if p~=player and (string.lower(p.Name)==targetName or string.lower(p.DisplayName)==targetName) then
+            leader=p; break
+        end
+    end
+    if not leader then ctx.AutoInfo="AutoFollow: "..targetName.." not in server"; return false end
+    local lc=leader.Character
+    local lr=lc and lc:FindFirstChild("HumanoidRootPart")
+    if not lr then ctx.AutoInfo="AutoFollow: waiting for "..leader.Name; return false end
+    local dist=(lr.Position-r.Position).Magnitude
+    if dist>10 then
+        if workspace.StreamingEnabled and dist>80 then
+            pcall(function() player:RequestStreamAroundAsync(lr.Position,1) end)
+        end
+        local destCF=lr.CFrame*CFrame.new(3,0,4)
+        c:PivotTo(c:GetPivot()+(destCF.Position-r.Position))
+        r.AssemblyLinearVelocity=Vector3.zero
+        r.AssemblyAngularVelocity=Vector3.zero
+        ctx.AutoInfo=string.format("AutoFollow: following %s (%.0f studs)",leader.Name,dist)
+    end
+    return true
+end
+
 local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
@@ -1599,10 +1627,11 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe or cfg.AutoStronghold then
+                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe or cfg.AutoStronghold then
                     local ok,err=pcall(function()
                         if cfg.AutoHeal and stepAutoHeal(h) then return end
                         if cfg.AutoEat and stepAutoEat(r) then return end
+                        if cfg.AutoFollow and stepAutoFollow(c,r) then return end
                         if cfg.AutoHunt then return end
                         if cfg.AutoStronghold and stepAutoStronghold(c,r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
@@ -1627,7 +1656,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
+    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
     huntTarget=nil; shTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
@@ -2048,6 +2077,7 @@ local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
     {key="AutoHeal",label="AutoHeal (<=50% HP)"},
+    {key="AutoFollow",label="AutoFollow (tunglamgaubeu)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
     {key="AutoStronghold",label="AutoStronghold (Diamond)"},
     {key="AutoHunt",label="AutoHunt (Bear/Alpha Wolf)"},
@@ -2063,8 +2093,8 @@ for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold") and ctx.Auto[def.key] then
-            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold"}) do
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold" or def.key=="AutoFollow") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold","AutoFollow"}) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
@@ -2073,7 +2103,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,884,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,916,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -2082,11 +2112,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,918),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,950),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,962)
+farmPanel.CanvasSize=UDim2.fromOffset(0,994)
 
 -- Status footer
 local status=make("TextLabel",panel,{
