@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.46"
+local VERSION="1.0.0-dev.47"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -910,7 +910,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
+local cfg={AutoEat=false,AutoHeal=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 ctx.RecipeNames={"Thorn Body","Chainsaw","Boar Helmet","Axe Trim Kit","Armour Trim Kit","Obsidiron Boots","Obsidiron Chest"}
@@ -1053,6 +1053,39 @@ local function stepAutoEat(r)
         end
     end
     ctx.AutoInfo=string.format("AutoEat: ate %s (Hunger %.0f/%.0f)",food.Name,hunger,maxH)
+    return true
+end
+
+local lastHeal=0
+local function stepAutoHeal(h)
+    if not h or h.Health<=0 or h.MaxHealth<=0 then return false end
+    if h.Health>h.MaxHealth*0.5 then return false end
+    if (os.clock()-lastHeal)<2.5 then return false end
+    local inv=folder(player,"Inventory")
+    if not inv then return false end
+    local item=inv:FindFirstChild("Bandage") or inv:FindFirstChild("MedKit") or inv:FindFirstChild("Medkit")
+    if not item then
+        for _,x in ipairs(inv:GetChildren()) do
+            local l=string.lower(x.Name)
+            if string.find(l,"bandage",1,true) or string.find(l,"medkit",1,true) then item=x; break end
+        end
+    end
+    if not item then ctx.AutoInfo="AutoHeal: no Bandage/MedKit in Inventory"; return false end
+    lastHeal=os.clock()
+    local equipRE=remote("EquipItemHandle")
+    local consumeRF=remote("RequestConsumeItem")
+    local particlesRE=remote("HealParticles")
+    if equipRE and equipRE:IsA("RemoteEvent") then
+        pcall(function() equipRE:FireServer("FireAllClients",item) end)
+        task.wait(0.15)
+    end
+    if consumeRF then
+        safeInvoke(consumeRF,item)
+    end
+    if particlesRE and particlesRE:IsA("RemoteEvent") then
+        pcall(function() particlesRE:FireServer("FireAllClients",true) end)
+    end
+    ctx.AutoInfo=string.format("AutoHeal: used %s (HP %.0f/%.0f)",item.Name,h.Health,h.MaxHealth)
     return true
 end
 
@@ -1566,8 +1599,9 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe or cfg.AutoStronghold then
+                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe or cfg.AutoStronghold then
                     local ok,err=pcall(function()
+                        if cfg.AutoHeal and stepAutoHeal(h) then return end
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoHunt then return end
                         if cfg.AutoStronghold and stepAutoStronghold(c,r) then return end
@@ -1593,7 +1627,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
+    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
     huntTarget=nil; shTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
@@ -2013,6 +2047,7 @@ corner(treeInfo,6)
 local autoButtons={}
 local autoDefs={
     {key="AutoEat",label="AutoEat (<=50%)"},
+    {key="AutoHeal",label="AutoHeal (<=50% HP)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
     {key="AutoStronghold",label="AutoStronghold (Diamond)"},
     {key="AutoHunt",label="AutoHunt (Bear/Alpha Wolf)"},
@@ -2038,7 +2073,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,852,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,884,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -2047,11 +2082,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,886),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,918),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,930)
+farmPanel.CanvasSize=UDim2.fromOffset(0,962)
 
 -- Status footer
 local status=make("TextLabel",panel,{
