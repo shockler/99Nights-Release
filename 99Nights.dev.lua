@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.58"
+local VERSION="1.0.0-dev.59"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1323,7 +1323,7 @@ local function stepAutoFish(r)
     end)
     local t0=os.clock()
     while not done and ctx.Alive and cfg.AutoFish and (os.clock()-t0)<10 do
-        task.wait(0.1)
+        task.wait(0.03)
     end
     if not ctx.Alive or not cfg.AutoFish then return true end
     if not done then
@@ -1332,14 +1332,14 @@ local function stepAutoFish(r)
         if endRE then pcall(function() endRE:FireServer() end) end
         return true
     end
-    task.wait(0.25)
+    task.wait(0.05)
     pcall(function() confirmRE:FireServer() end)
-    task.wait(0.15)
+    task.wait(0.05)
     if endRE then pcall(function() endRE:FireServer() end) end
     fishCount=fishCount+1
     ctx.AutoInfo=string.format("AutoFish #%d (%s) | res=%s (%.1fs)",fishCount,rod.Name,tostring(res),os.clock()-t0)
     ctx.Say(ctx.AutoInfo)
-    task.wait(0.35)
+    task.wait(0.05)
     return true
 end
 
