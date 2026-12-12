@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.53"
+local VERSION="1.0.0-dev.54"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -914,7 +914,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoNearChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
+local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoNearChest=false,AutoFish=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 ctx.FollowTarget="tunglamgaubeu"
@@ -1250,6 +1250,78 @@ local function stepAutoNearChest(r)
         end
     end
     return false
+end
+
+local function findRod()
+    local inv=folder(player,"Inventory")
+    if not inv then return nil end
+    for _,name in ipairs({"Strong Rod","Good Rod","Old Rod"}) do
+        local r=inv:FindFirstChild(name)
+        if r then return r end
+    end
+    for _,x in ipairs(inv:GetChildren()) do
+        if x:GetAttribute("ToolName")=="Fishing Rod" or string.find(string.lower(x.Name),"rod",1,true) then
+            return x
+        end
+    end
+    return nil
+end
+local function findNearestWater(r)
+    if not r then return nil,nil end
+    local map=folder(workspace,"Map")
+    if not map then return nil,nil end
+    local bestPart,bestPos,bestD=nil,nil,120
+    local function checkPart(p)
+        if not p or not p:IsA("BasePart") then return end
+        local q=p.CFrame:PointToObjectSpace(r.Position)
+        local s=p.Size*0.5
+        local near=p.CFrame:PointToWorldSpace(Vector3.new(
+            math.max(-s.X,math.min(s.X,q.X)),
+            s.Y,
+            math.max(-s.Z,math.min(s.Z,q.Z))))
+        local d=(near-r.Position).Magnitude
+        if d<bestD then bestD=d; bestPart=p; bestPos=near end
+    end
+    local wf=folder(map,"Water")
+    if wf then
+        if wf:IsA("BasePart") then checkPart(wf) end
+        for _,d in ipairs(wf:GetDescendants()) do checkPart(d) end
+    end
+    if not bestPart then
+        for _,d in ipairs(map:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local nl=string.lower(d.Name)
+                local pl=d.Parent and string.lower(d.Parent.Name) or ""
+                if string.find(nl,"water",1,true) or string.find(pl,"water",1,true) or string.find(pl,"pond",1,true) then
+                    checkPart(d)
+                end
+            end
+        end
+    end
+    return bestPart,bestPos
+end
+local fishCount=0
+local function stepAutoFish(r)
+    local rod=findRod()
+    if not rod then ctx.AutoInfo="AutoFish: no Fishing Rod in Inventory"; return false end
+    local water,castPos=findNearestWater(r)
+    if not water or not castPos then ctx.AutoInfo="AutoFish: stand near water/pond (<=120s)"; return false end
+    local startRF=remote("StartCatchTimer")
+    local bobbleRE=remoteEvent("PlayerRodBobbleInWater")
+    local confirmRE=remoteEvent("ConfirmCatchItem")
+    if not startRF or not confirmRE then ctx.AutoInfo="AutoFish: remotes unavailable"; return false end
+    local equipRE=remoteEvent("EquipItemHandle")
+    if equipRE then pcall(function() equipRE:FireServer("FireAllClients",rod) end) end
+    local ok,res=safeInvoke(startRF,rod,water,castPos)
+    if bobbleRE then pcall(function() bobbleRE:FireServer("FireAllClients",CFrame.new(castPos)) end) end
+    local waitT=(ok and type(res)=="number" and res>0.1 and res<=4) and (res+0.05) or 0.45
+    task.wait(waitT)
+    if not ctx.Alive or not cfg.AutoFish then return true end
+    pcall(function() confirmRE:FireServer() end)
+    fishCount=fishCount+1
+    ctx.AutoInfo=string.format("AutoFish: caught #%d (%s)",fishCount,rod.Name)
+    task.wait(0.25)
+    return true
 end
 
 local RECIPES={
@@ -1655,13 +1727,14 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoNearChest or cfg.AutoRecipe or cfg.AutoStronghold then
+                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoNearChest or cfg.AutoFish or cfg.AutoRecipe or cfg.AutoStronghold then
                     local ok,err=pcall(function()
                         if cfg.AutoNearChest then stepAutoNearChest(r) end
                         if cfg.AutoHeal and stepAutoHeal(h) then return end
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoFollow and stepAutoFollow(c,r) then return end
                         if cfg.AutoHunt then return end
+                        if cfg.AutoFish and stepAutoFish(r) then return end
                         if cfg.AutoStronghold and stepAutoStronghold(c,r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
                         if cfg.AutoLoot and stepAutoLoot(c,r) then return end
@@ -1685,7 +1758,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoNearChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
+    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoNearChest=false; cfg.AutoFish=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
     huntTarget=nil; shTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
@@ -2193,6 +2266,7 @@ local autoDefs={
     {key="AutoHunt",label="AutoHunt (Bear/Alpha Wolf)"},
     {key="AutoChest",label="AutoChest (Open All)"},
     {key="AutoNearChest",label="AutoOpen Nearby Chest (<=20s)"},
+    {key="AutoFish",label="AutoFish (Instant)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Coal/Fuel/Oil)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
@@ -2204,8 +2278,8 @@ for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold" or def.key=="AutoFollow") and ctx.Auto[def.key] then
-            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold","AutoFollow"}) do
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold" or def.key=="AutoFollow" or def.key=="AutoFish") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold","AutoFollow","AutoFish"}) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
@@ -2214,7 +2288,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,948,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,980,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -2223,11 +2297,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,982),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,1014),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,1026)
+farmPanel.CanvasSize=UDim2.fromOffset(0,1058)
 
 -- Status footer
 local status=make("TextLabel",panel,{
