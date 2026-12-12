@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.51"
+local VERSION="1.0.0-dev.52"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -439,7 +439,7 @@ local groups={
     ["Washing Machine"]="Scrap",["Old Car Engine"]="Scrap",["UFO Junk"]="Scrap",["UFO Component"]="Scrap",
     ["Cultist Gem"]="Rare",["Gem Fragment"]="Rare",["Gem of the Forest Fragment"]="Rare",
     ["Gold Shard"]="Rare",["Meteor Shard"]="Rare",["Obsidiron Shard"]="Rare",
-    Diamond="Rare",["Coin Stack"]="Rare",Bandage="Rare",Medkit="Rare",
+    Diamond="Rare",["Coin Stack"]="Rare",Bandage="Rare",Medkit="Rare",["Frog Key"]="Rare",
     Coal="Fuel",["Fuel Canister"]="Fuel",["Oil Barrel"]="Fuel",
     ["Bunny Foot"]="Pelt",["Wolf Pelt"]="Pelt",["Alpha Wolf Pelt"]="Pelt",["Bear Pelt"]="Pelt"}
 local lastHit=setmetatable({},{__mode="k"})
@@ -637,7 +637,7 @@ local function collect(c,r,now)
         if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
             or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
-            or string.find(l,"coin",1,true) then return "Rare" end
+            or string.find(l,"coin",1,true) or string.find(l,"frog key",1,true) then return "Rare" end
         if string.find(l,"cultist",1,true) then return "Cultist" end
     end
     local function isDirectPickup(name)
@@ -731,7 +731,7 @@ local function bringItems(r,now)
                 if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
                     or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
                     or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
-                    or string.find(l,"coin",1,true) then g="Rare"
+                    or string.find(l,"coin",1,true) or string.find(l,"frog key",1,true) then g="Rare"
                 elseif string.find(l,"cultist",1,true) then g="Cultist" end
             end
             if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
