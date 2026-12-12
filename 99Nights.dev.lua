@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.55"
+local VERSION="1.0.0-dev.56"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1309,18 +1309,21 @@ local function stepAutoFish(r)
     local startRF=remote("StartCatchTimer")
     local bobbleRE=remote("PlayerRodBobbleInWater")
     local confirmRE=remote("ConfirmCatchItem")
+    local endRE=remote("EndCatching")
     if not startRF or not confirmRE then ctx.AutoInfo="AutoFish: remotes unavailable"; return false end
     local equipRE=remote("EquipItemHandle")
     if equipRE then pcall(function() equipRE:FireServer("FireAllClients",rod) end) end
     local ok,res=safeInvoke(startRF,rod,water,castPos)
     if bobbleRE then pcall(function() bobbleRE:FireServer("FireAllClients",CFrame.new(castPos)) end) end
-    local waitT=(ok and type(res)=="number" and res>0.1 and res<=4) and (res+0.05) or 0.45
+    local waitT=(ok and type(res)=="number" and res>0.1 and res<=5) and (res+0.1) or 1.2
     task.wait(waitT)
     if not ctx.Alive or not cfg.AutoFish then return true end
     pcall(function() confirmRE:FireServer() end)
+    task.wait(0.1)
+    if endRE then pcall(function() endRE:FireServer() end) end
     fishCount=fishCount+1
-    ctx.AutoInfo=string.format("AutoFish: caught #%d (%s)",fishCount,rod.Name)
-    task.wait(0.25)
+    ctx.AutoInfo=string.format("AutoFish #%d (%s) | timer=%s",fishCount,rod.Name,tostring(res))
+    task.wait(0.35)
     return true
 end
 
