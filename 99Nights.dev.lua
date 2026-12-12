@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.57"
+local VERSION="1.0.0-dev.58"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1313,16 +1313,32 @@ local function stepAutoFish(r)
     if not startRF or not confirmRE then ctx.AutoInfo="AutoFish: remotes unavailable"; return false end
     local equipRE=remote("EquipItemHandle")
     if equipRE then pcall(function() equipRE:FireServer("FireAllClients",rod) end) end
-    local ok,res=safeInvoke(startRF,rod,water,castPos)
     if bobbleRE then pcall(function() bobbleRE:FireServer("FireAllClients",CFrame.new(castPos)) end) end
-    local waitT=(ok and type(res)=="number" and res>0.1 and res<=5) and (res+0.1) or 1.2
-    task.wait(waitT)
+    ctx.AutoInfo="AutoFish: casting "..rod.Name.."..."
+    ctx.Say(ctx.AutoInfo)
+    local done,ok,res=false,false,nil
+    task.spawn(function()
+        ok,res=pcall(function() return startRF:InvokeServer(rod,water,castPos) end)
+        done=true
+    end)
+    local t0=os.clock()
+    while not done and ctx.Alive and cfg.AutoFish and (os.clock()-t0)<10 do
+        task.wait(0.1)
+    end
     if not ctx.Alive or not cfg.AutoFish then return true end
+    if not done then
+        ctx.AutoInfo="AutoFish: StartCatchTimer timeout (10s)"
+        ctx.Say(ctx.AutoInfo)
+        if endRE then pcall(function() endRE:FireServer() end) end
+        return true
+    end
+    task.wait(0.25)
     pcall(function() confirmRE:FireServer() end)
-    task.wait(0.1)
+    task.wait(0.15)
     if endRE then pcall(function() endRE:FireServer() end) end
     fishCount=fishCount+1
-    ctx.AutoInfo=string.format("AutoFish #%d (%s) | timer=%s",fishCount,rod.Name,tostring(res))
+    ctx.AutoInfo=string.format("AutoFish #%d (%s) | res=%s (%.1fs)",fishCount,rod.Name,tostring(res),os.clock()-t0)
+    ctx.Say(ctx.AutoInfo)
     task.wait(0.35)
     return true
 end
