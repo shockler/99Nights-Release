@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.54"
+local VERSION="1.0.0-dev.55"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1307,10 +1307,10 @@ local function stepAutoFish(r)
     local water,castPos=findNearestWater(r)
     if not water or not castPos then ctx.AutoInfo="AutoFish: stand near water/pond (<=120s)"; return false end
     local startRF=remote("StartCatchTimer")
-    local bobbleRE=remoteEvent("PlayerRodBobbleInWater")
-    local confirmRE=remoteEvent("ConfirmCatchItem")
+    local bobbleRE=remote("PlayerRodBobbleInWater")
+    local confirmRE=remote("ConfirmCatchItem")
     if not startRF or not confirmRE then ctx.AutoInfo="AutoFish: remotes unavailable"; return false end
-    local equipRE=remoteEvent("EquipItemHandle")
+    local equipRE=remote("EquipItemHandle")
     if equipRE then pcall(function() equipRE:FireServer("FireAllClients",rod) end) end
     local ok,res=safeInvoke(startRF,rod,water,castPos)
     if bobbleRE then pcall(function() bobbleRE:FireServer("FireAllClients",CFrame.new(castPos)) end) end
