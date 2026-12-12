@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.52"
+local VERSION="1.0.0-dev.53"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -914,7 +914,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
+local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoNearChest=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 ctx.FollowTarget="tunglamgaubeu"
@@ -1226,6 +1226,30 @@ local function stepAutoChest()
     ctx.AutoInfo="AutoChest: skipped "..chestObj.Name.." (no landing)"
     if ctx.Refresh then ctx.Refresh() end
     return true
+end
+
+local nearChestCd=setmetatable({},{__mode="k"})
+local function stepAutoNearChest(r)
+    local items=folder(workspace,"Items")
+    if not items or not r then return false end
+    local rf=remote("RequestOpenItemChest")
+    if not rf then return false end
+    local now=os.clock()
+    for _,x in ipairs(items:GetChildren()) do
+        if x and x.Parent==items and (not nearChestCd[x] or now>=nearChestCd[x]) then
+            local l=string.lower(x.Name)
+            if string.find(l,"chest",1,true) and not string.find(l,"alien",1,true) then
+                local p=ctx.Position(x)
+                if p and (p-r.Position).Magnitude<=20 then
+                    nearChestCd[x]=now+5
+                    ctx.Confirmed[x]=true
+                    ctx.AutoInfo="AutoNearChest: opened "..x.Name
+                    task.spawn(function() safeInvoke(rf,x) end)
+                end
+            end
+        end
+    end
+    return false
 end
 
 local RECIPES={
@@ -1631,8 +1655,9 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoRecipe or cfg.AutoStronghold then
+                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoNearChest or cfg.AutoRecipe or cfg.AutoStronghold then
                     local ok,err=pcall(function()
+                        if cfg.AutoNearChest then stepAutoNearChest(r) end
                         if cfg.AutoHeal and stepAutoHeal(h) then return end
                         if cfg.AutoEat and stepAutoEat(r) then return end
                         if cfg.AutoFollow and stepAutoFollow(c,r) then return end
@@ -1660,7 +1685,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
+    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoNearChest=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
     huntTarget=nil; shTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
@@ -2167,6 +2192,7 @@ local autoDefs={
     {key="AutoStronghold",label="AutoStronghold (Diamond)"},
     {key="AutoHunt",label="AutoHunt (Bear/Alpha Wolf)"},
     {key="AutoChest",label="AutoChest (Open All)"},
+    {key="AutoNearChest",label="AutoOpen Nearby Chest (<=20s)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Coal/Fuel/Oil)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
@@ -2188,7 +2214,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,916,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,948,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -2197,11 +2223,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,950),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,982),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,994)
+farmPanel.CanvasSize=UDim2.fromOffset(0,1026)
 
 -- Status footer
 local status=make("TextLabel",panel,{
