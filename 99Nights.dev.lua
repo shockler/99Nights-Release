@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.56"
+local VERSION="1.0.0-dev.57"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -914,7 +914,7 @@ end)()
 MODULES["AutoPlay"]=(function()
 return function(ctx)
 local player=ctx.Player
-local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoNearChest=false,AutoFish=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
+local cfg={AutoEat=false,AutoHeal=false,AutoFollow=false,AutoCampfire=false,AutoCraft=false,AutoGear=false,AutoEscape=false,AutoCook=false,AutoLoot=false,AutoChest=false,AutoNearChest=false,AutoFish=false,AutoTame=false,AutoRecipe=false,AutoHunt=false,AutoStronghold=false}
 ctx.Auto=cfg
 ctx.AutoInfo="AUTO READY"
 ctx.FollowTarget="tunglamgaubeu"
@@ -1327,6 +1327,86 @@ local function stepAutoFish(r)
     return true
 end
 
+local function findFlute()
+    local inv=folder(player,"Inventory")
+    if not inv then return nil end
+    for _,name in ipairs({"Strong Taming Flute","Good Taming Flute","Old Taming Flute"}) do
+        local f=inv:FindFirstChild(name)
+        if f then return f end
+    end
+    for _,x in ipairs(inv:GetChildren()) do
+        if string.find(string.lower(x.Name),"flute",1,true) then return x end
+    end
+    return nil
+end
+local herbFoods={Carrot=true,Berry=true,Apple=true,Cake=true,Stew=true,Pumpkin=true}
+local carnFoods={Steak=true,["Raw Steak"]=true,["Cooked Steak"]=true,Morsel=true,["Raw Morsel"]=true,["Cooked Morsel"]=true,["Turkey Leg"]=true,["Raw Turkey Leg"]=true,["Cooked Turkey Leg"]=true}
+local function findTameFood(animalName,r)
+    local items=folder(workspace,"Items")
+    if not items or not r then return nil end
+    local al=string.lower(animalName or "")
+    local isCarn=string.find(al,"wolf",1,true) or string.find(al,"bear",1,true) or string.find(al,"boar",1,true)
+    local pref=isCarn and carnFoods or herbFoods
+    local bestPref,bestPrefD,bestAny,bestAnyD=nil,math.huge,nil,math.huge
+    local now=os.clock()
+    for _,x in ipairs(items:GetChildren()) do
+        if x and x.Parent==items and (not skipUntil[x] or now>=skipUntil[x]) then
+            if pref[x.Name] then
+                local p=ctx.Position(x)
+                if p then
+                    local d=(p-r.Position).Magnitude
+                    if d<bestPrefD then bestPrefD=d; bestPref=x end
+                end
+            elseif herbFoods[x.Name] or carnFoods[x.Name] then
+                local p=ctx.Position(x)
+                if p then
+                    local d=(p-r.Position).Magnitude
+                    if d<bestAnyD then bestAnyD=d; bestAny=x end
+                end
+            end
+        end
+    end
+    return bestPref or bestAny
+end
+local function stepAutoTame(r)
+    local flute=findFlute()
+    if not flute then ctx.AutoInfo="AutoTame: no Taming Flute in Inventory"; return false end
+    local chars=folder(workspace,"Characters")
+    if not chars then return false end
+    local target,bestD=nil,60
+    for _,m in ipairs(chars:GetChildren()) do
+        if m~=player.Character and m:GetAttribute("Dead")==nil and m:GetAttribute("Tamed")==nil then
+            local ml=string.lower(m.Name)
+            if not string.find(ml,"cultist",1,true) and not string.find(ml,"deer",1,true) and not string.find(ml,"child",1,true) and not string.find(ml,"kid",1,true) then
+                local h=m:FindFirstChildOfClass("Humanoid")
+                local p=ctx.Position(m)
+                if p and (not h or h.Health>0) then
+                    local d=(p-r.Position).Magnitude
+                    if d<bestD then bestD=d; target=m end
+                end
+            end
+        end
+    end
+    if not target then ctx.AutoInfo="AutoTame: no untamed animal within 60 studs"; return false end
+    local neutRE=remote("RequestTame_Neutral")
+    local hungRE=remote("RequestTame_Hungry")
+    local feedRF=remote("RequestTame_Feed")
+    if not neutRE or not hungRE or not feedRF then ctx.AutoInfo="AutoTame: remotes unavailable"; return false end
+    local equipRE=remote("EquipItemHandle")
+    if equipRE then pcall(function() equipRE:FireServer("FireAllClients",flute) end) end
+    pcall(function() neutRE:FireServer(target,flute) end)
+    task.wait(0.15)
+    pcall(function() hungRE:FireServer(target,flute) end)
+    task.wait(0.15)
+    local food=findTameFood(target.Name,r)
+    if not food then ctx.AutoInfo="AutoTame: no food found for "..target.Name; return true end
+    skipUntil[food]=os.clock()+5
+    safeInvoke(feedRF,target,food,1)
+    ctx.AutoInfo=string.format("AutoTame: fed %s to %s",food.Name,target.Name)
+    task.wait(0.35)
+    return true
+end
+
 local RECIPES={
     ["Thorn Body"]={{item="Cultist Gem",need=3},{item="Bear Pelt",need=2,mob="Bear"},{item="Alpha Wolf Pelt",need=3,mob="Alpha Wolf"},{item="Scrap",need=10,isScrap=true}},
     ["Chainsaw"]={{item="Cultist Gem",need=3},{item="Bear Pelt",need=2,mob="Bear"},{item="Wolf Pelt",need=4,mob="Wolf"},{item="Bunny Foot",need=4,mob="Bunny"},{item="Scrap",need=10,isScrap=true}},
@@ -1730,7 +1810,7 @@ local worker=task.spawn(function()
                 else
                     lastHp=h.Health
                 end
-                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoNearChest or cfg.AutoFish or cfg.AutoRecipe or cfg.AutoStronghold then
+                if cfg.AutoEat or cfg.AutoHeal or cfg.AutoFollow or cfg.AutoCampfire or cfg.AutoCraft or cfg.AutoGear or cfg.AutoCook or cfg.AutoLoot or cfg.AutoChest or cfg.AutoNearChest or cfg.AutoFish or cfg.AutoTame or cfg.AutoRecipe or cfg.AutoStronghold then
                     local ok,err=pcall(function()
                         if cfg.AutoNearChest then stepAutoNearChest(r) end
                         if cfg.AutoHeal and stepAutoHeal(h) then return end
@@ -1738,6 +1818,7 @@ local worker=task.spawn(function()
                         if cfg.AutoFollow and stepAutoFollow(c,r) then return end
                         if cfg.AutoHunt then return end
                         if cfg.AutoFish and stepAutoFish(r) then return end
+                        if cfg.AutoTame and stepAutoTame(r) then return end
                         if cfg.AutoStronghold and stepAutoStronghold(c,r) then return end
                         if cfg.AutoGear and stepAutoGear(r) then return end
                         if cfg.AutoLoot and stepAutoLoot(c,r) then return end
@@ -1761,7 +1842,7 @@ local worker=task.spawn(function()
 end)
 
 function ctx.StopAuto()
-    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoNearChest=false; cfg.AutoFish=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
+    cfg.AutoEat=false; cfg.AutoHeal=false; cfg.AutoFollow=false; cfg.AutoCampfire=false; cfg.AutoCraft=false; cfg.AutoGear=false; cfg.AutoEscape=false; cfg.AutoCook=false; cfg.AutoLoot=false; cfg.AutoChest=false; cfg.AutoNearChest=false; cfg.AutoFish=false; cfg.AutoTame=false; cfg.AutoRecipe=false; cfg.AutoHunt=false; cfg.AutoStronghold=false
     huntTarget=nil; shTarget=nil
     if worker and coroutine.running()~=worker then pcall(task.cancel,worker) end
     worker=nil
@@ -2270,6 +2351,7 @@ local autoDefs={
     {key="AutoChest",label="AutoChest (Open All)"},
     {key="AutoNearChest",label="AutoOpen Nearby Chest (<=20s)"},
     {key="AutoFish",label="AutoFish (Instant)"},
+    {key="AutoTame",label="AutoTame (Nearby <=60s)"},
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Coal/Fuel/Oil)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
@@ -2281,8 +2363,8 @@ for i,def in ipairs(autoDefs) do
     autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
-        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold" or def.key=="AutoFollow" or def.key=="AutoFish") and ctx.Auto[def.key] then
-            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold","AutoFollow","AutoFish"}) do
+        if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold" or def.key=="AutoFollow" or def.key=="AutoFish" or def.key=="AutoTame") and ctx.Auto[def.key] then
+            for _,other in ipairs({"AutoCampfire","AutoCraft","AutoCook","AutoRecipe","AutoHunt","AutoStronghold","AutoFollow","AutoFish","AutoTame"}) do
                 if other~=def.key then ctx.Auto[other]=false end
             end
         end
@@ -2291,7 +2373,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,980,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,1012,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -2300,11 +2382,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,1014),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,1046),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,1058)
+farmPanel.CanvasSize=UDim2.fromOffset(0,1090)
 
 -- Status footer
 local status=make("TextLabel",panel,{
