@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.59"
+local VERSION="1.0.0-dev.60"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1044,10 +1044,30 @@ local function stepAutoEat(r)
     if hunger<=maxH*0.2 then eatingToFull=true end
     if hunger>=maxH*0.95 then eatingToFull=false end
     if not eatingToFull then return false end
-    local food=nearestItem(isEdibleFood,r)
-    if not food then ctx.AutoInfo="AutoEat: no cooked food found"; return false end
     local rf=remote("RequestConsumeItem")
     if not rf then ctx.AutoInfo="AutoEat: remote unavailable"; return false end
+    local inv=folder(player,"Inventory")
+    if inv then
+        local invStew=inv:FindFirstChild("Stew")
+        if not invStew then
+            for _,x in ipairs(inv:GetChildren()) do
+                if string.find(string.lower(x.Name),"stew",1,true) then invStew=x; break end
+            end
+        end
+        if invStew then
+            local eq=remote("EquipItemHandle")
+            local uneq=remote("UnequipItemHandle")
+            if eq then pcall(function() eq:FireServer("FireAllClients",invStew) end) end
+            task.wait(0.08)
+            safeInvoke(rf,invStew)
+            task.wait(0.08)
+            if uneq then pcall(function() uneq:FireServer("FireAllClients",invStew) end) end
+            ctx.AutoInfo=string.format("AutoEat: ate Inventory %s (Hunger %.0f/%.0f)",invStew.Name,hunger,maxH)
+            return true
+        end
+    end
+    local food=nearestItem(isEdibleFood,r)
+    if not food then ctx.AutoInfo="AutoEat: no Stew or cooked food found"; return false end
     skipUntil[food]=os.clock()+8
     local ok,res=safeInvoke(rf,food)
     if (not ok or res==false) and food.Parent~=nil then
@@ -1808,6 +1828,58 @@ local function stepAutoFollow(c,r)
     return true
 end
 
+local function findCrockPot()
+    local st=folder(workspace,"Structures")
+    if not st then return nil end
+    local cp=st:FindFirstChild("Crock Pot")
+    if cp then return cp end
+    for _,x in ipairs(st:GetChildren()) do
+        if string.find(string.lower(x.Name),"crock",1,true) then return x end
+    end
+    return nil
+end
+local function stepAutoCook(c,r)
+    local pot=findCrockPot()
+    if not pot then
+        return stepGatherAndDeliver(c,r,rawMeatItems,{"Map","Campground","MainFire"},"AutoCook")
+    end
+    local items=folder(workspace,"Items")
+    if not items then return false end
+    -- 1. Pick up any finished Stew into Inventory (hotbar)
+    local hotbarRF=remote("RequestHotbarItem")
+    if hotbarRF then
+        local stew=nearestItem(function(x) return string.lower(x.Name)=="stew" end,r)
+        if stew then
+            skipUntil[stew]=os.clock()+6
+            safeInvoke(hotbarRF,stew)
+            ctx.AutoInfo="AutoCook: picked up Stew to Inventory"
+            return true
+        end
+    end
+    -- 2. Feed Raw Meat into Crock Pot
+    local crockRF=remote("RequestCrockpotItem")
+    if not crockRF then ctx.AutoInfo="AutoCook: RequestCrockpotItem unavailable"; return false end
+    local meat=nearestItem(function(x) return rawMeatItems[x.Name]==true end,r)
+    if not meat then ctx.AutoInfo="AutoCook: waiting for Raw Meat / Stew"; return false end
+    skipUntil[meat]=os.clock()+6
+    local startDrag=remote("RequestStartDraggingItem")
+    local stopDrag=remote("StopDraggingItem")
+    local potPos=ctx.Position(pot)
+    if startDrag then pcall(function() startDrag:FireServer(meat) end) end
+    if potPos then
+        pcall(function()
+            local dest=CFrame.new(potPos+Vector3.new(0,2,0))
+            if meat:IsA("Model") then meat:PivotTo(dest)
+            elseif meat:IsA("BasePart") then meat.CFrame=dest end
+        end)
+    end
+    task.wait(0.05)
+    safeInvoke(crockRF,pot,meat)
+    if stopDrag then pcall(function() stopDrag:FireServer(meat) end) end
+    ctx.AutoInfo="AutoCook: added "..meat.Name.." to Crock Pot"
+    return true
+end
+
 local lastHp,lastEscape=nil,0
 local worker=task.spawn(function()
     while ctx.Alive do
@@ -1845,7 +1917,7 @@ local worker=task.spawn(function()
                         elseif cfg.AutoCraft then
                             stepGatherAndDeliver(c,r,craftItems,{"Map","Campground","CraftingBench"},"AutoCraft")
                         elseif cfg.AutoCook then
-                            stepGatherAndDeliver(c,r,rawMeatItems,{"Map","Campground","MainFire"},"AutoCook")
+                            stepAutoCook(c,r)
                         end
                     end)
                     if not ok then ctx.AutoInfo="AUTO error: "..tostring(err) end
@@ -2371,7 +2443,7 @@ local autoDefs={
     {key="AutoLoot",label="AutoLoot (Gem/Dia/Coin/Heal)"},
     {key="AutoCampfire",label="AutoCampfire (Coal/Fuel/Oil)"},
     {key="AutoCraft",label="AutoCraft (Wood/Scrap)"},
-    {key="AutoCook",label="AutoCook (Raw Meat)"},
+    {key="AutoCook",label="AutoCook (CrockPot Stew)"},
     {key="AutoGear",label="AutoGear (Bag/Axe)"},
     {key="AutoRecipe",label="AutoRecipe (Hunt & Loot)"},
 }
