@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.50"
+local VERSION="1.0.0-dev.51"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -414,7 +414,7 @@ return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
 local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,BringItems=false,
-    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true,Flower=true}}
+    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true,Flower=true,Cultist=false}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM READY"
 ctx.TreeDebug="TREE READY"
@@ -638,6 +638,7 @@ local function collect(c,r,now)
             or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
             or string.find(l,"coin",1,true) then return "Rare" end
+        if string.find(l,"cultist",1,true) then return "Cultist" end
     end
     local function isDirectPickup(name)
         local l=string.lower(name)
@@ -730,7 +731,8 @@ local function bringItems(r,now)
                 if string.find(l,"gem",1,true) or string.find(l,"shard",1,true)
                     or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
                     or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
-                    or string.find(l,"coin",1,true) then g="Rare" end
+                    or string.find(l,"coin",1,true) then g="Rare"
+                elseif string.find(l,"cultist",1,true) then g="Cultist" end
             end
             if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
                 local p=itemPosition(x)
@@ -1039,7 +1041,7 @@ local function stepAutoEat(r)
     local hunger=player:GetAttribute("Hunger")
     local maxH=player:GetAttribute("MaxHunger") or 200
     if type(hunger)~="number" then return false end
-    if hunger<=maxH*0.5 then eatingToFull=true end
+    if hunger<=maxH*0.2 then eatingToFull=true end
     if hunger>=maxH*0.95 then eatingToFull=false end
     if not eatingToFull then return false end
     local food=nearestItem(isEdibleFood,r)
@@ -1984,18 +1986,99 @@ local QUESTS={
     {name="Free Throwing",desc="Shoot a basketball through a basketball hoop."},
     {name="Beastmaster",desc="Defeat the Frog King."},
 }
-local selectedQuestIdx=1
+local selectedQuestKey="badge:1"
 local questPanel=make("Frame",panel,{
     Position=UDim2.fromOffset(10,146),Size=UDim2.fromOffset(366,294),
     BackgroundColor3=C.input,Visible=false
 })
 corner(questPanel,8)
+
+local function cleanQuestText(s)
+    if type(s)~="string" then return "" end
+    s=s:gsub("<[^>]+>",""):gsub("%s+"," "):gsub("^%s+",""):gsub("%s+$","")
+    return s
+end
+local function isDailyQuestSentence(s)
+    if #s<12 then return false end
+    local l=string.lower(s)
+    if string.find(l,"resets in",1,true) or string.find(l,"update in",1,true)
+        or string.find(l,"view quest",1,true) or string.find(l,"daily quest",1,true)
+        or l=="incomplete" or l=="complete" or l=="completed" or l=="claimed" then return false end
+    if string.match(l,"^%d+%s*hours?") or string.match(l,"^%d+%s*minutes?") or string.match(l,"^[%d/%sx]+$") then return false end
+    return string.find(s," ",1,true)~=nil
+end
+local function scanDailyQuests(silent)
+    local found,seen={},{}
+    local function scanContainer(root)
+        if not root then return end
+        for _,gui in ipairs(root:GetDescendants()) do
+            if gui:IsA("SurfaceGui") or gui:IsA("BillboardGui") or gui:IsA("ScreenGui") then
+                if gui~=ctx.Gui then
+                    local labels={}
+                    local hasBoardHint=false
+                    local gn=string.lower(gui.Name.." "..(gui.Parent and gui.Parent.Name or ""))
+                    if string.find(gn,"quest",1,true) or string.find(gn,"daily",1,true) then hasBoardHint=true end
+                    for _,d in ipairs(gui:GetDescendants()) do
+                        if d:IsA("TextLabel") or d:IsA("TextButton") then
+                            local t=cleanQuestText(d.Text)
+                            if t~="" then
+                                local tl=string.lower(t)
+                                if string.find(tl,"resets in",1,true) or tl=="incomplete" or tl=="complete" or tl=="completed" then
+                                    hasBoardHint=true
+                                end
+                                table.insert(labels,t)
+                            end
+                        end
+                    end
+                    if hasBoardHint then
+                        for _,t in ipairs(labels) do
+                            if isDailyQuestSentence(t) and not seen[t] then
+                                seen[t]=true
+                                table.insert(found,{text=t,done=false})
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    pcall(scanContainer,workspace)
+    pcall(scanContainer,ctx.Player and ctx.Player:FindFirstChild("PlayerGui"))
+    if #found>0 then
+        local oldDone={}
+        if ctx.DailyQuests then
+            for _,q in ipairs(ctx.DailyQuests) do if q.done then oldDone[q.text]=true end end
+        end
+        for _,q in ipairs(found) do if oldDone[q.text] then q.done=true end end
+        ctx.DailyQuests=found
+        selectedQuestKey="daily:1"
+        if ctx.SaveProfile then ctx.SaveProfile() end
+        if not silent then ctx.Say("Scanned "..#found.." Daily Quests (saved to profile)") end
+        ctx.Refresh()
+        return true
+    else
+        if not silent then ctx.Say("No Daily Quest board found (stand near board in Lobby)") end
+        return false
+    end
+end
+task.delay(2.5,function()
+    if ctx.Alive and game.PlaceId==79546208627805 then scanDailyQuests(true) end
+end)
+
+button(questPanel,"Scan Daily",6,6,92,26,C.accent,function()
+    scanDailyQuests(false)
+end)
+local dailyStatusLbl=make("TextLabel",questPanel,{
+    Position=UDim2.fromOffset(104,6),Size=UDim2.fromOffset(256,26),BackgroundTransparency=1,
+    TextColor3=C.muted,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.GothamBold,TextSize=11,
+    Text="Daily: 0 (Scan in Lobby)"
+})
 local questList=make("ScrollingFrame",questPanel,{
-    Position=UDim2.fromOffset(6,6),Size=UDim2.fromOffset(176,282),
+    Position=UDim2.fromOffset(6,38),Size=UDim2.fromOffset(176,250),
     BackgroundTransparency=1,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=4
 })
 local questDetail=make("Frame",questPanel,{
-    Position=UDim2.fromOffset(188,6),Size=UDim2.fromOffset(172,282),
+    Position=UDim2.fromOffset(188,38),Size=UDim2.fromOffset(172,250),
     BackgroundColor3=C.card
 })
 corner(questDetail,8)
@@ -2010,12 +2093,12 @@ local questStateLbl=make("TextLabel",questDetail,{
     Font=Enum.Font.GothamBold,TextSize=11,Text=""
 })
 local questDescLbl=make("TextLabel",questDetail,{
-    Position=UDim2.fromOffset(10,64),Size=UDim2.fromOffset(152,180),BackgroundTransparency=1,
+    Position=UDim2.fromOffset(10,64),Size=UDim2.fromOffset(152,150),BackgroundTransparency=1,
     TextColor3=C.text,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
     TextWrapped=true,Font=Enum.Font.Gotham,TextSize=12,Text=""
 })
 local questProgLbl=make("TextLabel",questDetail,{
-    Position=UDim2.fromOffset(10,252),Size=UDim2.fromOffset(152,22),BackgroundTransparency=1,
+    Position=UDim2.fromOffset(10,222),Size=UDim2.fromOffset(152,22),BackgroundTransparency=1,
     TextColor3=C.muted,TextXAlignment=Enum.TextXAlignment.Left,
     Font=Enum.Font.GothamBold,TextSize=11,Text=""
 })
@@ -2054,7 +2137,7 @@ function ctx.ApplyProfileInputs(data)
     priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
 end
 
-for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare","Flower"}) do
+for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare","Flower","Cultist"}) do
     local x=8+((i-1)%2)*176
     local y=238+math.floor((i-1)/2)*32
     groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
@@ -2077,7 +2160,7 @@ corner(treeInfo,6)
 
 local autoButtons={}
 local autoDefs={
-    {key="AutoEat",label="AutoEat (<=50%)"},
+    {key="AutoEat",label="AutoEat (<=20%)"},
     {key="AutoHeal",label="AutoHeal (<=50% HP)"},
     {key="AutoFollow",label="AutoFollow (tunglamgaubeu)"},
     {key="AutoEscape",label="AutoEscape (On Hit)"},
@@ -2167,31 +2250,65 @@ local function refresh()
 
     if activeTab=="quest" then
         for _,x in ipairs(questList:GetChildren()) do x:Destroy() end
+        local daily=ctx.DailyQuests or {}
+        dailyStatusLbl.Text=#daily>0 and ("Daily: "..#daily.." saved (from Lobby)") or "Daily: 0 (Scan in Lobby)"
+        dailyStatusLbl.TextColor3=#daily>0 and Color3.fromRGB(250,204,21) or C.muted
+        local rowIdx=0
+        local selTitle,selDesc,selDone="","",false
+        for i,dq in ipairs(daily) do
+            local key="daily:"..i
+            local y=rowIdx*32
+            rowIdx=rowIdx+1
+            button(questList,dq.done and "✓" or "",0,y,26,28,dq.done and C.green or C.card,function()
+                dq.done=not dq.done
+                if ctx.SaveProfile then ctx.SaveProfile() end
+                ctx.Refresh()
+            end)
+            local rowBg=(selectedQuestKey==key) and C.accent or Color3.fromRGB(52,44,24)
+            button(questList,"★ Daily #"..i,30,y,140,28,rowBg,function()
+                selectedQuestKey=key
+                ctx.Refresh()
+            end)
+            if selectedQuestKey==key then
+                selTitle="★ Daily Quest #"..i; selDesc=dq.text; selDone=dq.done==true
+            end
+        end
         local doneCount=0
         for i,q in ipairs(QUESTS) do
+            local key="badge:"..i
             local done=ctx.CompletedQuests and ctx.CompletedQuests[q.name]==true
             if done then doneCount=doneCount+1 end
-            local y=(i-1)*32
+            local y=rowIdx*32
+            rowIdx=rowIdx+1
             button(questList,done and "✓" or "",0,y,26,28,done and C.green or C.card,function()
                 if not ctx.CompletedQuests then ctx.CompletedQuests={} end
                 ctx.CompletedQuests[q.name]=not (ctx.CompletedQuests[q.name]==true)
                 if ctx.SaveProfile then ctx.SaveProfile() end
                 ctx.Refresh()
             end)
-            local rowBg=(selectedQuestIdx==i) and C.accent or C.card
+            local rowBg=(selectedQuestKey==key) and C.accent or C.card
             button(questList,q.name,30,y,140,28,rowBg,function()
-                selectedQuestIdx=i
+                selectedQuestKey=key
                 ctx.Refresh()
             end)
+            if selectedQuestKey==key then
+                selTitle=q.name; selDesc=q.desc; selDone=done
+            end
         end
-        questList.CanvasSize=UDim2.fromOffset(0,#QUESTS*32)
-        local cur=QUESTS[selectedQuestIdx] or QUESTS[1]
-        local curDone=ctx.CompletedQuests and ctx.CompletedQuests[cur.name]==true
-        questTitleLbl.Text=cur.name
-        questStateLbl.Text=curDone and "STATUS: DONE ✓" or "STATUS: NOT DONE"
-        questStateLbl.TextColor3=curDone and C.green or C.amber
-        questDescLbl.Text=cur.desc
-        questProgLbl.Text=string.format("Completed: %d / %d",doneCount,#QUESTS)
+        questList.CanvasSize=UDim2.fromOffset(0,rowIdx*32)
+        if selTitle=="" then
+            if #daily>0 then
+                selTitle="★ Daily Quest #1"; selDesc=daily[1].text; selDone=daily[1].done==true
+            else
+                local cur=QUESTS[1]
+                selTitle=cur.name; selDesc=cur.desc; selDone=ctx.CompletedQuests and ctx.CompletedQuests[cur.name]==true
+            end
+        end
+        questTitleLbl.Text=selTitle
+        questStateLbl.Text=selDone and "STATUS: DONE ✓" or "STATUS: NOT DONE"
+        questStateLbl.TextColor3=selDone and C.green or C.amber
+        questDescLbl.Text=selDesc
+        questProgLbl.Text=string.format("Daily: %d | Badges: %d/%d",#daily,doneCount,#QUESTS)
         return
     end
 
@@ -2506,7 +2623,7 @@ local player=players.LocalPlayer
 while not player do task.wait(0.1); player=players.LocalPlayer end
 local pg=player:WaitForChild("PlayerGui")
 local ctx={Alive=true,Ready=false,Version=VERSION,Player=player,Connections={},
-    Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,SavedLocations={},CompletedQuests={},
+    Confirmed=setmetatable({}, {__mode="k"}),ImportantOnly=true,SavedLocations={},CompletedQuests={},DailyQuests={},
     Priority={["Good Axe"]=true,["Strong Axe"]=true,["Chainsaw"]=true,["Good Sack"]=true,["Giant Sack"]=true,["Coal"]=true,["Fuel Canister"]=true,["Oil Barrel"]=true,["Iron Body"]=true,["Thorn Body"]=true}}
 ctx.Say=function(s) warn(s) end
 ctx.SpeedText=function() return "" end
@@ -2545,6 +2662,7 @@ function ctx.SaveProfile()
         Auto=ctx.Auto,
         SavedLocations=pins,
         CompletedQuests=ctx.CompletedQuests,
+        DailyQuests=ctx.DailyQuests,
     }
     return pcall(function() writefile(profileFile,Http:JSONEncode(data)) end)
 end
@@ -2577,6 +2695,14 @@ function ctx.LoadProfile()
         table.clear(ctx.CompletedQuests)
         for k,v in pairs(data.CompletedQuests) do
             if type(v)=="boolean" then ctx.CompletedQuests[k]=v end
+        end
+    end
+    if type(data.DailyQuests)=="table" then
+        table.clear(ctx.DailyQuests)
+        for _,q in ipairs(data.DailyQuests) do
+            if type(q)=="table" and type(q.text)=="string" and q.text~="" then
+                table.insert(ctx.DailyQuests,{text=q.text,done=q.done==true})
+            end
         end
     end
     if ctx.ApplyProfileInputs then ctx.ApplyProfileInputs(data) end
