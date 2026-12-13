@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.61"
+local VERSION="1.0.0-dev.62"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -811,18 +811,16 @@ local function pickFlowers(r,now)
     local containers={folder(map,"Foliage"),folder(map,"Flowers"),folder(map,"Landmarks"),folder(workspace,"Items"),folder(workspace,"Flowers")}
     local picked=0
     local function tryPick(x)
-        if picked>=4 or not x then return end
-        if (not lastFlower[x] or now-lastFlower[x]>=2.0) and string.find(string.lower(x.Name),"flower",1,true) then
-            local prompt=x:FindFirstChildWhichIsA("ProximityPrompt",true)
-            if prompt and prompt.Enabled~=false then
-                local p=itemPosition(x)
-                if p and (p-r.Position).Magnitude<=maxD then
-                    lastFlower[x]=now
-                    picked=picked+1
-                    task.spawn(function()
-                        pcall(function() rf:InvokeServer(x) end)
-                    end)
-                end
+        if picked>=4 or not x or not x:IsA("Model") then return end
+        if x:GetAttribute("Destroyed")~=nil or x:GetAttribute("Picked")~=nil then return end
+        if (not lastFlower[x] or now-lastFlower[x]>=3.0) and string.find(string.lower(x.Name),"flower",1,true) then
+            local p=itemPosition(x)
+            if p and (p-r.Position).Magnitude<=maxD then
+                lastFlower[x]=now
+                picked=picked+1
+                task.spawn(function()
+                    pcall(function() rf:InvokeServer(x) end)
+                end)
             end
         end
     end
