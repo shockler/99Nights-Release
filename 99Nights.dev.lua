@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.60"
+local VERSION="1.0.0-dev.61"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -2279,41 +2279,36 @@ local function isDailyQuestSentence(s)
 end
 local function scanDailyQuests(silent)
     local found,seen={},{}
-    local function scanContainer(root)
+    local function scanBoard(root)
         if not root then return end
         for _,gui in ipairs(root:GetDescendants()) do
-            if gui:IsA("SurfaceGui") or gui:IsA("BillboardGui") or gui:IsA("ScreenGui") then
-                if gui~=ctx.Gui then
-                    local labels={}
-                    local hasBoardHint=false
-                    local gn=string.lower(gui.Name.." "..(gui.Parent and gui.Parent.Name or ""))
-                    if string.find(gn,"quest",1,true) or string.find(gn,"daily",1,true) then hasBoardHint=true end
-                    for _,d in ipairs(gui:GetDescendants()) do
-                        if d:IsA("TextLabel") or d:IsA("TextButton") then
-                            local t=cleanQuestText(d.Text)
-                            if t~="" then
-                                local tl=string.lower(t)
-                                if string.find(tl,"resets in",1,true) or tl=="incomplete" or tl=="complete" or tl=="completed" then
-                                    hasBoardHint=true
-                                end
-                                table.insert(labels,t)
-                            end
+            if gui:IsA("SurfaceGui") then
+                local labels={}
+                local hasReset=false
+                local hasStatus=false
+                for _,d in ipairs(gui:GetDescendants()) do
+                    if d:IsA("TextLabel") or d:IsA("TextButton") then
+                        local t=cleanQuestText(d.Text)
+                        if t~="" then
+                            local tl=string.lower(t)
+                            if string.find(tl,"resets in",1,true) then hasReset=true end
+                            if tl=="incomplete" or tl=="complete" or tl=="completed" then hasStatus=true end
+                            table.insert(labels,t)
                         end
                     end
-                    if hasBoardHint then
-                        for _,t in ipairs(labels) do
-                            if isDailyQuestSentence(t) and not seen[t] then
-                                seen[t]=true
-                                table.insert(found,{text=t,done=false})
-                            end
+                end
+                if hasReset or hasStatus then
+                    for _,t in ipairs(labels) do
+                        if isDailyQuestSentence(t) and not seen[t] then
+                            seen[t]=true
+                            table.insert(found,{text=t,done=false})
                         end
                     end
                 end
             end
         end
     end
-    pcall(scanContainer,workspace)
-    pcall(scanContainer,ctx.Player and ctx.Player:FindFirstChild("PlayerGui"))
+    pcall(scanBoard,workspace)
     if #found>0 then
         local oldDone={}
         if ctx.DailyQuests then
