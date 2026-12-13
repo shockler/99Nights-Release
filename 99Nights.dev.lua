@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.62"
+local VERSION="1.0.0-dev.63"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -806,14 +806,15 @@ local function step()
 local function pickFlowers(r,now)
     local rf=remote("RequestPickFlower")
     if not rf or not r then return end
-    local maxD=math.min(radius(),25)
+    local maxD=math.min(radius(),100)
     local map=folder(workspace,"Map")
     local containers={folder(map,"Foliage"),folder(map,"Flowers"),folder(map,"Landmarks"),folder(workspace,"Items"),folder(workspace,"Flowers")}
     local picked=0
     local function tryPick(x)
-        if picked>=4 or not x or not x:IsA("Model") then return end
+        if picked>=15 or not x or not x:IsA("Model") then return end
+        if string.lower(x.Name)~="flower" then return end
         if x:GetAttribute("Destroyed")~=nil or x:GetAttribute("Picked")~=nil then return end
-        if (not lastFlower[x] or now-lastFlower[x]>=3.0) and string.find(string.lower(x.Name),"flower",1,true) then
+        if not lastFlower[x] or now-lastFlower[x]>=1.5 then
             local p=itemPosition(x)
             if p and (p-r.Position).Magnitude<=maxD then
                 lastFlower[x]=now
@@ -827,11 +828,11 @@ local function pickFlowers(r,now)
     for _,cont in ipairs(containers) do
         if cont then
             for _,x in ipairs(cont:GetChildren()) do
-                if picked>=4 then return end
+                if picked>=15 then return end
                 tryPick(x)
                 if x:IsA("Model") or x:IsA("Folder") then
                     for _,sub in ipairs(x:GetChildren()) do
-                        if picked>=4 then return end
+                        if picked>=15 then return end
                         tryPick(sub)
                     end
                 end
