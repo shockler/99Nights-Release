@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.63"
+local VERSION="1.0.0-dev.64"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -2277,37 +2277,32 @@ local function isDailyQuestSentence(s)
     return string.find(s," ",1,true)~=nil
 end
 local function scanDailyQuests(silent)
-    local found,seen={},{}
-    local function scanBoard(root)
-        if not root then return end
-        for _,gui in ipairs(root:GetDescendants()) do
-            if gui:IsA("SurfaceGui") then
-                local labels={}
-                local hasReset=false
-                local hasStatus=false
-                for _,d in ipairs(gui:GetDescendants()) do
-                    if d:IsA("TextLabel") or d:IsA("TextButton") then
-                        local t=cleanQuestText(d.Text)
-                        if t~="" then
-                            local tl=string.lower(t)
-                            if string.find(tl,"resets in",1,true) then hasReset=true end
-                            if tl=="incomplete" or tl=="complete" or tl=="completed" then hasStatus=true end
-                            table.insert(labels,t)
+    local found={}
+    local boards=workspace:FindFirstChild("Boards")
+    local dq=boards and boards:FindFirstChild("DailyQuest")
+    local mb=dq and dq:FindFirstChild("MainBoard")
+    local func=mb and mb:FindFirstChild("Functional")
+    if func then
+        for i=1,3 do
+            local slot=func:FindFirstChild("Slot"..i)
+            local tumbler=slot and slot:FindFirstChild("Tumbler")
+            local sg=tumbler and tumbler:FindFirstChild("SurfaceGui")
+            local cont=sg and sg:FindFirstChild("Container")
+            local qLbl=cont and cont:FindFirstChild("Quest")
+            if qLbl and qLbl:IsA("TextLabel") then
+                local txt=cleanQuestText(qLbl.Text)
+                if txt~="" then
+                    local isDone=false
+                    for _,d in ipairs(slot:GetDescendants()) do
+                        if d:IsA("TextLabel") and string.lower(cleanQuestText(d.Text))=="completed" then
+                            isDone=true; break
                         end
                     end
-                end
-                if hasReset or hasStatus then
-                    for _,t in ipairs(labels) do
-                        if isDailyQuestSentence(t) and not seen[t] then
-                            seen[t]=true
-                            table.insert(found,{text=t,done=false})
-                        end
-                    end
+                    table.insert(found,{text=txt,done=isDone})
                 end
             end
         end
     end
-    pcall(scanBoard,workspace)
     if #found>0 then
         local oldDone={}
         if ctx.DailyQuests then
@@ -2321,7 +2316,7 @@ local function scanDailyQuests(silent)
         ctx.Refresh()
         return true
     else
-        if not silent then ctx.Say("No Daily Quest board found (stand near board in Lobby)") end
+        if not silent then ctx.Say("DailyQuest board not found (only available in Lobby)") end
         return false
     end
 end
