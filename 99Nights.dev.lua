@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.64"
+local VERSION="1.0.0-dev.65"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -2151,9 +2151,19 @@ ctx.Connect(UIS.InputEnded,function(input)
 end)
 
 -- Quick action bar
-button(panel,"B Camp",10,42,118,28,C.card,camp)
-button(panel,"C Next Chest",134,42,118,28,C.card,nextChest)
-button(panel,"R Speed",258,42,118,28,C.card,toggleSpeed)
+button(panel,"B Camp",10,42,87,28,C.card,camp)
+button(panel,"C Chest",103,42,87,28,C.card,nextChest)
+button(panel,"R Speed",196,42,87,28,C.card,toggleSpeed)
+local noclipBtn
+noclipBtn=button(panel,"N Noclip",289,42,87,28,C.card,function()
+    if ctx.ToggleNoclip then ctx.ToggleNoclip() end
+end)
+ctx.UpdateNoclipUI=function()
+    if noclipBtn and noclipBtn.Parent then
+        noclipBtn.BackgroundColor3=ctx.Noclip and C.green or C.card
+        noclipBtn.Text=ctx.Noclip and "Noclip: ON" or "N Noclip"
+    end
+end
 
 -- Speed input + Priority filter
 local speedBox=make("TextBox",panel,{
@@ -2834,6 +2844,34 @@ end)()
 MODULES["Controls"]=(function()
 return function(ctx)
 local UIS=game:GetService("UserInputService")
+local RunService=game:GetService("RunService")
+ctx.Noclip=false
+local noclipConn=nil
+local function setNoclip(on)
+    ctx.Noclip=on==true
+    if noclipConn then noclipConn:Disconnect(); noclipConn=nil end
+    if ctx.Noclip then
+        noclipConn=ctx.Connect(RunService.Stepped,function()
+            if not ctx.Alive or not ctx.Noclip then return end
+            local ch=ctx.Player.Character
+            if not ch then return end
+            for _,p in ipairs(ch:GetDescendants()) do
+                if p:IsA("BasePart") and p.CanCollide then p.CanCollide=false end
+            end
+        end)
+    else
+        local ch=ctx.Player.Character
+        if ch then
+            for _,name in ipairs({"HumanoidRootPart","Torso","UpperTorso","LowerTorso","Head"}) do
+                local p=ch:FindFirstChild(name)
+                if p and p:IsA("BasePart") then p.CanCollide=true end
+            end
+        end
+    end
+    if ctx.UpdateNoclipUI then ctx.UpdateNoclipUI() end
+    ctx.Say(ctx.Noclip and "Noclip: ON (N to toggle)" or "Noclip: OFF")
+end
+ctx.ToggleNoclip=function() setNoclip(not ctx.Noclip) end
 local function joinRoom(num)
     local rs=game:GetService("ReplicatedStorage")
     local re=rs:FindFirstChild("RemoteEvents")
@@ -2849,13 +2887,14 @@ ctx.Connect(UIS.InputBegan,function(input,processed)
     elseif input.KeyCode==Enum.KeyCode.C then ctx.NextChest()
     elseif input.KeyCode==Enum.KeyCode.T then if ctx.InstantOpenChest then ctx.InstantOpenChest() end
     elseif input.KeyCode==Enum.KeyCode.R then ctx.ToggleSpeed()
+    elseif input.KeyCode==Enum.KeyCode.N then ctx.ToggleNoclip()
     elseif input.KeyCode==Enum.KeyCode.H then ctx.ToggleUI()
     elseif input.KeyCode==Enum.KeyCode.One then joinRoom(1)
     elseif input.KeyCode==Enum.KeyCode.Two then joinRoom(2)
     elseif input.KeyCode==Enum.KeyCode.Three then joinRoom(3) end
 end)
 ctx.Connect(ctx.Player.CharacterAdded,function()
-    ctx.StopSpeed(); ctx.ResetFarm(); ctx.Selected=nil; ctx.Say("Respawn: speed/FARM OFF")
+    ctx.StopSpeed(); setNoclip(false); ctx.ResetFarm(); ctx.Selected=nil; ctx.Say("Respawn: speed/noclip/FARM OFF")
 end)
 ctx.Connect(ctx.Player.Idled,function()
     pcall(function()
