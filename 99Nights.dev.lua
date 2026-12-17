@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.66"
+local VERSION="1.0.0-dev.67"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -1851,6 +1851,31 @@ local function stepAutoFollow(c,r)
         r.AssemblyLinearVelocity=Vector3.zero
         r.AssemblyAngularVelocity=Vector3.zero
         ctx.AutoInfo=string.format("AutoFollow: following %s (%.0f studs)",leader.Name,dist)
+    end
+    if ctx.RevealOpenedChest then
+        local items=folder(workspace,"Items")
+        if items then
+            local nearChests,nearLoot={},{}
+            for _,x in ipairs(items:GetChildren()) do
+                local p=ctx.Position(x)
+                if p and (p-r.Position).Magnitude<=22 then
+                    if string.find(string.lower(x.Name),"chest",1,true) then
+                        table.insert(nearChests,{obj=x,pos=p})
+                    else
+                        table.insert(nearLoot,p)
+                    end
+                end
+            end
+            for _,ch in ipairs(nearChests) do
+                local opened=ch.obj:GetAttribute("Opened")==true or ch.obj:GetAttribute("LocalOpened")==true
+                if not opened then
+                    for _,lp in ipairs(nearLoot) do
+                        if (lp-ch.pos).Magnitude<=5.5 then opened=true; break end
+                    end
+                end
+                if opened then ctx.RevealOpenedChest(ch.obj) end
+            end
+        end
     end
     return true
 end
