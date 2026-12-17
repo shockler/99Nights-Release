@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.67"
+local VERSION="1.0.0-dev.68"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -658,14 +658,14 @@ local function collect(c,r,now)
             or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
             or string.find(l,"coin",1,true) or string.find(l,"frog key",1,true) then return "Rare" end
-        if string.find(l,"blueprint",1,true) then return "Blueprint" end
+        if string.find(l,"blueprint",1,true) or string.find(l,"recipe",1,true) then return "Blueprint" end
         if string.find(l,"cultist",1,true) then return "Cultist" end
     end
     local function isDirectPickup(name)
         local l=string.lower(name)
         return string.find(l,"diamond",1,true) or string.find(l,"coin",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
-            or string.find(l,"blueprint",1,true)
+            or string.find(l,"blueprint",1,true) or string.find(l,"recipe",1,true)
     end
     local target=nearest(items,function(x)
         local group=itemGroup(x)
@@ -688,7 +688,7 @@ local function collect(c,r,now)
     elseif string.find(tl,"coin",1,true) then
         local rf=folder(re,"RequestCollectCoints") or folder(re,"RequestCollectCoins")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteEvent") and rf:FireServer(target) or rf:InvokeServer(target) end) end
-    elseif string.find(tl,"bandage",1,true) or string.find(tl,"medkit",1,true) or string.find(tl,"med kit",1,true) or string.find(tl,"blueprint",1,true) then
+    elseif string.find(tl,"bandage",1,true) or string.find(tl,"medkit",1,true) or string.find(tl,"med kit",1,true) or string.find(tl,"blueprint",1,true) or string.find(tl,"recipe",1,true) then
         local rf=folder(re,"RequestHotbarItem")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteFunction") and rf:InvokeServer(target) or rf:FireServer(target) end) end
         if (not ok or result==false) and bagReady then
@@ -754,7 +754,7 @@ local function bringItems(r,now)
                     or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
                     or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
                     or string.find(l,"coin",1,true) or string.find(l,"frog key",1,true) then g="Rare"
-                elseif string.find(l,"blueprint",1,true) then g="Blueprint"
+                elseif string.find(l,"blueprint",1,true) or string.find(l,"recipe",1,true) then g="Blueprint"
                 elseif string.find(l,"cultist",1,true) then g="Cultist" end
             end
             if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
