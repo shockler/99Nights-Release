@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.68"
+local VERSION="1.0.0-dev.69"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -249,6 +249,8 @@ function ctx.RevealOpenedChest(chestObj)
                     d.LocalTransparencyModifier=0.82
                 end
                 d.CanCollide=false
+                d.CanQuery=false
+                d.CanTouch=false
             elseif d:IsA("ProximityPrompt") then
                 d.Enabled=false
             end
