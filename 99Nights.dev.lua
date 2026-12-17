@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.65"
+local VERSION="1.0.0-dev.66"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -237,6 +237,25 @@ local function teleportLandmark(row)
     return teleportPos(targetPos,row.name)
 end
 
+function ctx.RevealOpenedChest(chestObj)
+    if not chestObj or not chestObj.Parent then return end
+    pcall(function()
+        for _,d in ipairs(chestObj:GetDescendants()) do
+            if d:IsA("BasePart") then
+                local nl=string.lower(d.Name)
+                if string.find(nl,"lid",1,true) or string.find(nl,"top",1,true) or string.find(nl,"cover",1,true) or string.find(nl,"cap",1,true) then
+                    d.LocalTransparencyModifier=1
+                else
+                    d.LocalTransparencyModifier=0.82
+                end
+                d.CanCollide=false
+            elseif d:IsA("ProximityPrompt") then
+                d.Enabled=false
+            end
+        end
+    end)
+end
+
 local function instantOpenChest()
     local _,_,r=character()
     local items=workspace:FindFirstChild("Items")
@@ -260,6 +279,7 @@ local function instantOpenChest()
         if rf:IsA("RemoteEvent") then rf:FireServer(best)
         elseif rf:IsA("RemoteFunction") then rf:InvokeServer(best) end
     end)
+    task.delay(0.15,function() ctx.RevealOpenedChest(best) end)
     ctx.Confirmed[best]=true
     if ctx.Refresh then ctx.Refresh() end
     say("Instant opened: "..best.Name)
@@ -414,7 +434,7 @@ return function(ctx)
 local player=ctx.Player
 local UIS=game:GetService("UserInputService")
 local cfg={FastChop=true,ChopAura=true,KillAura=true,AutoCollect=true,AutoPlant=true,BringItems=false,
-    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true,Flower=true,Cultist=false}}
+    Filter={Wood=true,RawMeat=true,CookedMeat=false,Scrap=true,Fuel=true,Sapling=false,Pelt=false,Rare=true,Flower=true,Cultist=false,Blueprint=true}}
 ctx.Farm=cfg
 ctx.FarmInfo="FARM READY"
 ctx.TreeDebug="TREE READY"
@@ -638,12 +658,14 @@ local function collect(c,r,now)
             or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
             or string.find(l,"coin",1,true) or string.find(l,"frog key",1,true) then return "Rare" end
+        if string.find(l,"blueprint",1,true) then return "Blueprint" end
         if string.find(l,"cultist",1,true) then return "Cultist" end
     end
     local function isDirectPickup(name)
         local l=string.lower(name)
         return string.find(l,"diamond",1,true) or string.find(l,"coin",1,true)
             or string.find(l,"bandage",1,true) or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
+            or string.find(l,"blueprint",1,true)
     end
     local target=nearest(items,function(x)
         local group=itemGroup(x)
@@ -666,7 +688,7 @@ local function collect(c,r,now)
     elseif string.find(tl,"coin",1,true) then
         local rf=folder(re,"RequestCollectCoints") or folder(re,"RequestCollectCoins")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteEvent") and rf:FireServer(target) or rf:InvokeServer(target) end) end
-    elseif string.find(tl,"bandage",1,true) or string.find(tl,"medkit",1,true) or string.find(tl,"med kit",1,true) then
+    elseif string.find(tl,"bandage",1,true) or string.find(tl,"medkit",1,true) or string.find(tl,"med kit",1,true) or string.find(tl,"blueprint",1,true) then
         local rf=folder(re,"RequestHotbarItem")
         if rf then ok,result=pcall(function() return rf:IsA("RemoteFunction") and rf:InvokeServer(target) or rf:FireServer(target) end) end
         if (not ok or result==false) and bagReady then
@@ -732,6 +754,7 @@ local function bringItems(r,now)
                     or string.find(l,"medkit",1,true) or string.find(l,"med kit",1,true)
                     or string.find(l,"bandage",1,true) or string.find(l,"diamond",1,true)
                     or string.find(l,"coin",1,true) or string.find(l,"frog key",1,true) then g="Rare"
+                elseif string.find(l,"blueprint",1,true) then g="Blueprint"
                 elseif string.find(l,"cultist",1,true) then g="Cultist" end
             end
             if g and cfg.Filter[g] and (not lastBring[x] or now-lastBring[x]>=1.5) then
@@ -1238,6 +1261,7 @@ local function stepAutoChest()
     if ctx.Teleport(chestObj) then
         task.wait(0.25)
         safeInvoke(rf,chestObj)
+        if ctx.RevealOpenedChest then ctx.RevealOpenedChest(chestObj) end
         if ctx.Refresh then ctx.Refresh() end
         task.wait(0.5)
         return true
@@ -1263,7 +1287,11 @@ local function stepAutoNearChest(r)
                     nearChestCd[x]=now+5
                     ctx.Confirmed[x]=true
                     ctx.AutoInfo="AutoNearChest: opened "..x.Name
-                    task.spawn(function() safeInvoke(rf,x) end)
+                    task.spawn(function()
+                        safeInvoke(rf,x)
+                        task.wait(0.15)
+                        if ctx.RevealOpenedChest then ctx.RevealOpenedChest(x) end
+                    end)
                 end
             end
         end
@@ -2406,7 +2434,7 @@ function ctx.ApplyProfileInputs(data)
     priorityBtn.BackgroundColor3=ctx.ImportantOnly and C.green or C.card
 end
 
-for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare","Flower","Cultist"}) do
+for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pelt","Rare","Flower","Cultist","Blueprint"}) do
     local x=8+((i-1)%2)*176
     local y=238+math.floor((i-1)/2)*32
     groupButtons[name]=button(farmPanel,name,x,y,168,28,C.card,function()
@@ -2417,12 +2445,12 @@ for i,name in ipairs({"Wood","RawMeat","CookedMeat","Scrap","Fuel","Sapling","Pe
 end
 
 local farmInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,402),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,434),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.text,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="FARM READY"
 })
 corner(farmInfo,6)
 local treeInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,444),Size=UDim2.fromOffset(344,44),
+    Position=UDim2.fromOffset(8,476),Size=UDim2.fromOffset(344,44),
     BackgroundColor3=C.card,TextColor3=C.muted,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="TREE READY"
 })
 corner(treeInfo,6)
@@ -2447,7 +2475,7 @@ local autoDefs={
     {key="AutoRecipe",label="AutoRecipe (Hunt & Loot)"},
 }
 for i,def in ipairs(autoDefs) do
-    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,496+(i-1)*32,344,28,C.card,function()
+    autoButtons[def.key]=button(farmPanel,def.label..": OFF",8,528+(i-1)*32,344,28,C.card,function()
         if not ctx.Auto then return end
         ctx.Auto[def.key]=not ctx.Auto[def.key]
         if (def.key=="AutoCampfire" or def.key=="AutoCraft" or def.key=="AutoCook" or def.key=="AutoRecipe" or def.key=="AutoHunt" or def.key=="AutoStronghold" or def.key=="AutoFollow" or def.key=="AutoFish" or def.key=="AutoTame") and ctx.Auto[def.key] then
@@ -2460,7 +2488,7 @@ for i,def in ipairs(autoDefs) do
     end)
 end
 local recipeSelectBtn
-recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,1012,344,28,C.accent,function()
+recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Thorn Body"),8,1044,344,28,C.accent,function()
     local listR=ctx.RecipeNames or {"Thorn Body"}
     local idx=1
     for i,n in ipairs(listR) do if n==ctx.SelectedRecipe then idx=i; break end end
@@ -2469,11 +2497,11 @@ recipeSelectBtn=button(farmPanel,"Recipe: "..tostring(ctx.SelectedRecipe or "Tho
     ctx.Say("Selected recipe: "..ctx.SelectedRecipe)
 end)
 local autoInfo=make("TextLabel",farmPanel,{
-    Position=UDim2.fromOffset(8,1046),Size=UDim2.fromOffset(344,36),
+    Position=UDim2.fromOffset(8,1078),Size=UDim2.fromOffset(344,36),
     BackgroundColor3=C.card,TextColor3=C.amber,TextWrapped=true,Font=Enum.Font.Gotham,TextSize=11,Text="AUTO READY"
 })
 corner(autoInfo,6)
-farmPanel.CanvasSize=UDim2.fromOffset(0,1090)
+farmPanel.CanvasSize=UDim2.fromOffset(0,1122)
 
 -- Status footer
 local status=make("TextLabel",panel,{
