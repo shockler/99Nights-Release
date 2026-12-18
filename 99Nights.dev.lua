@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.69"
+local VERSION="1.0.0-dev.70"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -152,27 +152,63 @@ local function nextChest()
     end
 end
 
-local landmarkKeywords={
-    {kw="rift",rank=1},{kw="stronghold",rank=1},{kw="cultistking",rank=1},{kw="cultist king",rank=1},
-    {kw="workshop",rank=1},{kw="anvil",rank=1},
-    {kw="temple",rank=2},{kw="volcan",rank=2},{kw="mothership",rank=2},{kw="ufo",rank=2},
-    {kw="maze",rank=2},{kw="frog",rank=2},{kw="cavern",rank=2},{kw="trader",rank=2},
-    {kw="fairy",rank=3},{kw="outpost",rank=3},{kw="tower",rank=3},{kw="cabin",rank=3},
+local mainLandmarkDefs={
+    {label="Rift",cat="RIFT",rank=0,kws={"rift"}},
+    {label="Strong Hold",cat="MAIN",rank=1,kws={"stronghold","strong hold"}},
+    {label="Tool Workshop",cat="MAIN",rank=2,kws={"toolworkshop","tool workshop","workshop"}},
+    {label="Tool Smith",cat="MAIN",rank=3,kws={"toolsmith","tool smith","blacksmith","anvil","smith"}},
+    {label="Fairy House",cat="MAIN",rank=4,kws={"fairyhouse","fairy house","fairy"}},
+    {label="King Palace",cat="MAIN",rank=5,kws={"kingpalace","king palace","cultistking","cultist king","palace"}},
+    {label="Volcano",cat="MAIN",rank=6,kws={"volcano","volcanic"}},
+    {label="Frog Cave",cat="MAIN",rank=7,kws={"frogcave","frog cave","frogking","frog king","frog"}},
+    {label="Cave Entrance",cat="MAIN",rank=8,kws={"caveentrance","cave entrance","cavern","cave"}},
+    {label="Hellephant Spawn",cat="MAIN",rank=9,kws={"hellephant"}},
 }
-local function landmarkRank(name)
+local ignoredLandmarkWords={"chest","key","ring","tree","foliage","flower","bush","grass","rock","pebble","log","plank","twig"}
+local function matchMainLandmark(name)
     local l=string.lower(name or "")
-    for _,k in ipairs(landmarkKeywords) do
-        if string.find(l,k.kw,1,true) then return k.rank end
+    if l=="" then return nil end
+    for _,bad in ipairs(ignoredLandmarkWords) do
+        if string.find(l,bad,1,true) then return nil end
     end
-    return 4
+    for _,def in ipairs(mainLandmarkDefs) do
+        for _,kw in ipairs(def.kws) do
+            if string.find(l,kw,1,true) then
+                return def
+            end
+        end
+    end
+    return nil
 end
 local function landmarkPos(x)
-    local p=position(x)
-    if p then return p end
+    if not x or not x:IsDescendantOf(workspace) then return nil end
+    if x:IsA("BasePart") then
+        if x.Position.Magnitude>1 then return x.Position end
+        return nil
+    end
     if x:IsA("Model") then
+        if x:FindFirstChildWhichIsA("BasePart",true) then
+            local ok,box=pcall(function() return x:GetBoundingBox() end)
+            if ok and typeof(box)=="CFrame" and box.Position.Magnitude>1 then return box.Position end
+            local part=x.PrimaryPart or x:FindFirstChildWhichIsA("BasePart",true)
+            if part and part.Position.Magnitude>1 then return part.Position end
+        end
         local ok,cf=pcall(function() return x:GetPivot() end)
         if ok and typeof(cf)=="CFrame" and cf.Position.Magnitude>1 then return cf.Position end
+    elseif x:IsA("Folder") then
+        local part=x:FindFirstChildWhichIsA("BasePart",true)
+        if part and part.Position.Magnitude>1 then return part.Position end
+        for _,ch in ipairs(x:GetChildren()) do
+            if ch:IsA("Model") then
+                local p=landmarkPos(ch)
+                if p then return p end
+            end
+        end
     end
+    local attrPos=x:GetAttribute("Position") or x:GetAttribute("Origin")
+    if typeof(attrPos)=="Vector3" and attrPos.Magnitude>1 then return attrPos end
+    if typeof(attrPos)=="CFrame" and attrPos.Position.Magnitude>1 then return attrPos.Position end
+    return nil
 end
 local landmarkIds=setmetatable({},{__mode="k"})
 local landmarkCounts={}
@@ -181,39 +217,58 @@ local function landmarkCandidates()
     local rows={}
     if not r then return rows end
     local seen={}
-    local function add(x)
-        if not x or seen[x] or not (x:IsA("Model") or x:IsA("BasePart")) then return end
+    local function tryAdd(x,riftsOnly)
+        if not x or seen[x] or not (x:IsA("Model") or x:IsA("BasePart") or x:IsA("Folder")) then return false end
+        local def=matchMainLandmark(x.Name)
+        if not def then return false end
+        if riftsOnly and def.cat~="RIFT" then return false end
         local p=landmarkPos(x)
-        if not p then return end
+        if not p then return false end
+        for _,existing in ipairs(rows) do
+            if existing.rank==def.rank and (existing.pos-p).Magnitude<35 then
+                seen[x]=true
+                return true
+            end
+        end
         seen[x]=true
         if not landmarkIds[x] then
-            landmarkCounts[x.Name]=(landmarkCounts[x.Name] or 0)+1
-            landmarkIds[x]=landmarkCounts[x.Name]
+            landmarkCounts[def.label]=(landmarkCounts[def.label] or 0)+1
+            landmarkIds[x]=landmarkCounts[def.label]
         end
-        local isRift=string.find(string.lower(x.Name),"rift",1,true)~=nil
-        local dispName=(isRift or (landmarkCounts[x.Name] or 0)>1) and (x.Name.." #"..tostring(landmarkIds[x])) or x.Name
-        table.insert(rows,{item=x,name=dispName,pos=p,distance=(p-r.Position).Magnitude,rank=landmarkRank(x.Name)})
+        local idx=landmarkIds[x]
+        local baseName=def.label
+        if string.lower(x.Name)~=string.lower(def.label) and def.cat~="RIFT" then
+            baseName=def.label.." ("..x.Name..")"
+        end
+        local dispName=(def.cat=="RIFT" or (landmarkCounts[def.label] or 0)>1)
+            and (baseName.." #"..tostring(idx)) or baseName
+        table.insert(rows,{
+            item=x,name=dispName,cat=def.cat,pos=p,
+            distance=(p-r.Position).Magnitude,rank=def.rank
+        })
+        return true
     end
-    local landmarks=resolve({"Map","Landmarks"})
-    if landmarks then
-        for _,x in ipairs(landmarks:GetChildren()) do add(x) end
-    end
-    local riftsFolder=workspace:FindFirstChild("Rifts") or resolve({"Map","Rifts"})
-    if riftsFolder then
-        for _,x in ipairs(riftsFolder:GetChildren()) do add(x) end
-    end
-    local map=workspace:FindFirstChild("Map")
-    if map then
-        for _,x in ipairs(map:GetChildren()) do
-            if x.Name~="Foliage" and x.Name~="Landmarks" and landmarkRank(x.Name)<=3 then
-                add(x)
+    local skipContainers={Foliage=true,Flowers=true,Water=true,Campground=true,Terrain=true}
+    local function scanContainer(container,depth,riftsOnly)
+        if not container then return end
+        for _,x in ipairs(container:GetChildren()) do
+            if not skipContainers[x.Name] then
+                local matched=tryAdd(x,riftsOnly)
+                if not matched and depth>0 and (x:IsA("Folder") or x:IsA("Model")) then
+                    scanContainer(x,depth-1,riftsOnly)
+                end
             end
         end
     end
+    scanContainer(resolve({"Map","Landmarks"}),1,false)
+    scanContainer(workspace:FindFirstChild("Rifts") or resolve({"Map","Rifts"}),1,true)
+    scanContainer(workspace:FindFirstChild("Map"),1,false)
+    scanContainer(workspace:FindFirstChild("Structures"),0,false)
+    scanContainer(workspace:FindFirstChild("Landmarks"),1,false)
     for _,container in ipairs({workspace,workspace:FindFirstChild("Items")}) do
         if container then
             for _,x in ipairs(container:GetChildren()) do
-                if string.find(string.lower(x.Name),"rift",1,true) then add(x) end
+                if string.find(string.lower(x.Name),"rift",1,true) then tryAdd(x,true) end
             end
         end
     end
@@ -223,18 +278,83 @@ local function landmarkCandidates()
     end)
     return rows
 end
-local function teleportLandmark(row)
-    if not row or not row.item then return false end
-    local p=landmarkPos(row.item) or row.pos
-    if not p then say("Landmark position unavailable"); return false end
-    local _,_,r=character()
-    if workspace.StreamingEnabled and r and (p-r.Position).Magnitude>80 then
-        pcall(function() player:RequestStreamAroundAsync(p,1.5) end)
+local function findGroundNear(origin,excludeList)
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances=excludeList
+    params.RespectCanCollide=true
+    local offsets={Vector3.zero}
+    for _,rad in ipairs({10,20,34}) do
+        for i=0,7 do
+            local a=i*math.pi/4
+            table.insert(offsets,Vector3.new(rad*math.cos(a),0,rad*math.sin(a)))
+        end
     end
-    local door=row.item:FindFirstChild("Entrance",true) or row.item:FindFirstChild("Door",true)
-    local dp=door and position(door)
-    local targetPos=dp and (dp+Vector3.new(0,6,0)) or (p+Vector3.new(0,15,0))
-    return teleportPos(targetPos,row.name)
+    local startY=math.max(origin.Y+80,120)
+    for _,off in ipairs(offsets) do
+        local from=Vector3.new(origin.X+off.X,startY,origin.Z+off.Z)
+        local hit=workspace:Raycast(from,Vector3.new(0,-280,0),params)
+        if hit and hit.Normal.Y>0.55 then
+            return hit.Position+Vector3.new(0,4.5,0)
+        end
+    end
+    return nil
+end
+local function teleportLandmark(row)
+    if not row then return false end
+    local c,h,r=character()
+    if not c or not h or not r then say("Character unavailable"); return false end
+    local p=(row.item and landmarkPos(row.item)) or row.pos
+    if not p then say("Landmark position unavailable"); return false end
+    if workspace.StreamingEnabled and (p-r.Position).Magnitude>60 then
+        say("Streaming "..tostring(row.name).."...")
+        pcall(function() player:RequestStreamAroundAsync(p,2.5) end)
+        task.wait(0.15)
+    end
+    if not ctx.Alive then return false end
+    c,h,r=character()
+    if not c or not h or not r then say("Character unavailable"); return false end
+    local liveP=(row.item and landmarkPos(row.item)) or p
+    local baseTarget=liveP
+    if row.item and row.item:IsDescendantOf(workspace) then
+        local door=row.item:FindFirstChild("EntryDoors",true)
+            or row.item:FindFirstChild("Entrance",true)
+            or row.item:FindFirstChild("Door",true)
+        local dp=door and landmarkPos(door)
+        if dp and (dp-liveP).Magnitude<180 then
+            baseTarget=dp
+        end
+    end
+    local groundPos=findGroundNear(baseTarget,{c})
+    local targetPos=groundPos or Vector3.new(baseTarget.X,math.max(baseTarget.Y+14,25),baseTarget.Z)
+    local prevAnchored=r.Anchored
+    local ok=pcall(function()
+        h.Sit=false
+        r.Anchored=true
+        c:PivotTo(CFrame.new(targetPos))
+        r.AssemblyLinearVelocity=Vector3.zero
+        r.AssemblyAngularVelocity=Vector3.zero
+        if workspace.StreamingEnabled then
+            pcall(function() player:RequestStreamAroundAsync(targetPos,1.5) end)
+        end
+        task.wait(0.25)
+        if not groundPos then
+            local settled=findGroundNear(baseTarget,{c})
+            if settled then
+                targetPos=settled
+                c:PivotTo(CFrame.new(targetPos))
+                r.AssemblyLinearVelocity=Vector3.zero
+                r.AssemblyAngularVelocity=Vector3.zero
+            end
+        end
+    end)
+    if r and r.Parent then r.Anchored=prevAnchored end
+    if ok then
+        say(string.format("Teleported to %s (%.0f, %.0f, %.0f)",tostring(row.name),targetPos.X,targetPos.Y,targetPos.Z))
+        return true
+    end
+    say("Failed to teleport to "..tostring(row.name))
+    return false
 end
 
 function ctx.RevealOpenedChest(chestObj)
@@ -2540,7 +2660,7 @@ corner(status,8)
 local function say(s) status.Text=s end
 ctx.Say=say
 
-local function refresh()
+local function refresh(background)
     for id,b in pairs(tabButtons) do
         b.BackgroundColor3=(activeTab==id) and C.accent or C.card
     end
@@ -2574,6 +2694,9 @@ local function refresh()
     end
 
     if activeTab=="farm" then return end
+    if background and (activeTab=="map" or activeTab=="chests" or activeTab=="items" or activeTab=="quest") then
+        return
+    end
 
     if activeTab=="quest" then
         for _,x in ipairs(questList:GetChildren()) do x:Destroy() end
@@ -2752,15 +2875,15 @@ local function refresh()
     end
 
     if activeTab=="map" then
-        button(list,"Scan Map (Landmarks & Rifts)",6,6,348,30,C.accent,function()
+        button(list,"Scan Map (Main Landmarks & Rifts)",6,6,348,30,C.accent,function()
             ctx._mapRows=ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}
-            ctx.Say("Scanned "..tostring(#ctx._mapRows).." landmarks")
+            ctx.Say("Scanned "..tostring(#ctx._mapRows).." main landmarks")
             ctx.Refresh()
         end)
         local rows=ctx._mapRows
         if not rows then
             make("TextLabel",list,{
-                Text="Click 'Scan Map' above to scan landmarks & rifts.",TextWrapped=true,
+                Text="Click 'Scan Map' above to scan main landmarks & rifts.",TextWrapped=true,
                 Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
                 TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
             })
@@ -2769,24 +2892,22 @@ local function refresh()
         end
         if #rows==0 then
             make("TextLabel",list,{
-                Text="No landmarks found. Explore or click 'Scan Map' again.",TextWrapped=true,
+                Text="No main landmarks found yet. Explore map or click 'Scan Map' again.",TextWrapped=true,
                 Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(344,40),BackgroundTransparency=1,
                 TextColor3=C.muted,Font=Enum.Font.Gotham,TextSize=12
             })
             list.CanvasSize=UDim2.fromOffset(0,90)
             return
         end
-        if not ctx._mapOpen then ctx._mapOpen={RIFT=true,KEY=true} end
-        local mapOrder={"RIFT","KEY","BIOME","OTHER"}
+        if not ctx._mapOpen then ctx._mapOpen={RIFT=true,MAIN=true} end
+        local mapOrder={"RIFT","MAIN"}
+        local mapLabel={RIFT="RIFTS (HARD MODE)",MAIN="MAIN LANDMARKS"}
         local mapColor={
-            RIFT=Color3.fromRGB(185,28,28),KEY=Color3.fromRGB(29,78,216),
-            BIOME=Color3.fromRGB(161,98,7),OTHER=Color3.fromRGB(71,85,105),
+            RIFT=Color3.fromRGB(185,28,28),MAIN=Color3.fromRGB(29,78,216),
         }
         local grouped={}
         for _,row in ipairs(rows) do
-            local l=string.lower(row.name or "")
-            local cat=string.find(l,"rift",1,true) and "RIFT"
-                or (row.rank==1 and "KEY" or (row.rank==2 and "BIOME" or "OTHER"))
+            local cat=row.cat or (string.find(string.lower(row.name or ""),"rift",1,true) and "RIFT" or "MAIN")
             if not grouped[cat] then grouped[cat]={} end
             table.insert(grouped[cat],row)
         end
@@ -2795,7 +2916,7 @@ local function refresh()
             local listInCat=grouped[cat]
             if listInCat and #listInCat>0 then
                 local open=ctx._mapOpen[cat]==true
-                local hdr=string.format("%s  %s (%d)",open and "▼" or "▶",cat,#listInCat)
+                local hdr=string.format("%s  %s (%d)",open and "▼" or "▶",mapLabel[cat] or cat,#listInCat)
                 button(list,hdr,6,y,348,28,mapColor[cat] or C.card,function()
                     ctx._mapOpen[cat]=not (ctx._mapOpen[cat]==true)
                     ctx.Refresh()
@@ -2805,7 +2926,9 @@ local function refresh()
                     for _,row in ipairs(listInCat) do
                         local label=string.format("   %s  •  %.0f studs  •  TP",row.name,row.distance)
                         button(list,label,14,y,340,26,C.card,function()
-                            if ctx.TeleportLandmark then ctx.TeleportLandmark(row) end
+                            task.spawn(function()
+                                if ctx.TeleportLandmark then ctx.TeleportLandmark(row) end
+                            end)
                         end)
                         y=y+30
                     end
@@ -2961,7 +3084,7 @@ end)
 ctx.Worker=task.spawn(function()
     while ctx.Alive do
         task.wait(2)
-        if ctx.Alive then ctx.Refresh() end
+        if ctx.Alive then ctx.Refresh(true) end
     end
 end)
 end
