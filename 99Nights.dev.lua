@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.70"
+local VERSION="1.0.0-dev.71"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -157,7 +157,7 @@ local mainLandmarkDefs={
     {label="Strong Hold",cat="MAIN",rank=1,kws={"stronghold","strong hold"}},
     {label="Tool Workshop",cat="MAIN",rank=2,kws={"toolworkshop","tool workshop","workshop"}},
     {label="Tool Smith",cat="MAIN",rank=3,kws={"toolsmith","tool smith","blacksmith","anvil","smith"}},
-    {label="Fairy House",cat="MAIN",rank=4,kws={"fairyhouse","fairy house","fairy"}},
+    {label="Fairy House",cat="MAIN",rank=4,kws={"fairyhouse","fairy house"}},
     {label="King Palace",cat="MAIN",rank=5,kws={"kingpalace","king palace","cultistking","cultist king","palace"}},
     {label="Volcano",cat="MAIN",rank=6,kws={"volcano","volcanic"}},
     {label="Frog Cave",cat="MAIN",rank=7,kws={"frogcave","frog cave","frogking","frog king","frog"}},
