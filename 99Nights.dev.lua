@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.73"
+local VERSION="1.0.0-dev.74"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -164,10 +164,14 @@ local mainLandmarkDefs={
     {label="Cave Entrance",cat="MAIN",rank=8,kws={"caveentrance","cave entrance","cavern","cave"}},
     {label="Hellephant Spawn",cat="MAIN",rank=9,kws={"hellephant"}},
 }
-local ignoredLandmarkWords={"chest","key","ring","tree","foliage","flower","bush","grass","rock","pebble","log","plank","twig"}
+local ignoredLandmarkWords={"drift","chest","key","ring","tree","foliage","flower","bush","grass","rock","pebble","log","plank","twig"}
 local function matchMainLandmark(name)
     local l=string.lower(name or "")
     if l=="" then return nil end
+    if string.find(l,"drift",1,true) then return nil end
+    if string.find(l,"rift",1,true) then
+        return mainLandmarkDefs[1]
+    end
     for _,bad in ipairs(ignoredLandmarkWords) do
         if string.find(l,bad,1,true) then return nil end
     end
@@ -300,13 +304,15 @@ local function landmarkCandidates()
     end)
     return rows
 end
-local function findGroundNear(origin,excludeList)
+local function findGroundNear(origin,excludeList,minRadius)
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances=excludeList
     params.RespectCanCollide=true
-    local offsets={Vector3.zero}
-    for _,rad in ipairs({10,20,34}) do
+    local offsets={}
+    local radii=(minRadius and minRadius>0) and {minRadius,minRadius+8,minRadius+16} or {10,20,34}
+    if not minRadius or minRadius<=0 then table.insert(offsets,Vector3.zero) end
+    for _,rad in ipairs(radii) do
         for i=0,7 do
             local a=i*math.pi/4
             table.insert(offsets,Vector3.new(rad*math.cos(a),0,rad*math.sin(a)))
@@ -328,27 +334,25 @@ local function teleportLandmark(row)
     if not c or not h or not r then say("Character unavailable"); return false end
     local p=(row.item and landmarkPos(row.item)) or row.pos
     if not p then say("Landmark position unavailable"); return false end
-    if workspace.StreamingEnabled and (p-r.Position).Magnitude>60 then
-        say("Streaming "..tostring(row.name).."...")
-        pcall(function() player:RequestStreamAroundAsync(p,2.5) end)
-        task.wait(0.15)
-    end
-    if not ctx.Alive then return false end
-    c,h,r=character()
-    if not c or not h or not r then say("Character unavailable"); return false end
-    local liveP=(row.item and landmarkPos(row.item)) or p
-    local baseTarget=liveP
+    local baseTarget=p
     if row.item and row.item:IsDescendantOf(workspace) then
         local door=row.item:FindFirstChild("EntryDoors",true)
             or row.item:FindFirstChild("Entrance",true)
             or row.item:FindFirstChild("Door",true)
         local dp=door and landmarkPos(door)
-        if dp and (dp-liveP).Magnitude<180 then
+        if dp and (dp-p).Magnitude<180 then
             baseTarget=dp
         end
     end
-    local groundPos=findGroundNear(baseTarget,{c})
-    local targetPos=groundPos or Vector3.new(baseTarget.X,math.max(baseTarget.Y+14,25),baseTarget.Z)
+    local isRift=(row.cat=="RIFT")
+    local minRad=isRift and 20 or 10
+    local groundPos=findGroundNear(baseTarget,{c},minRad)
+    local targetPos=groundPos or Vector3.new(baseTarget.X+minRad,math.max(baseTarget.Y+12,24),baseTarget.Z)
+    if workspace.StreamingEnabled then
+        task.spawn(function()
+            pcall(function() player:RequestStreamAroundAsync(targetPos,1) end)
+        end)
+    end
     local prevAnchored=r.Anchored
     local ok=pcall(function()
         h.Sit=false
@@ -356,12 +360,9 @@ local function teleportLandmark(row)
         c:PivotTo(CFrame.new(targetPos))
         r.AssemblyLinearVelocity=Vector3.zero
         r.AssemblyAngularVelocity=Vector3.zero
-        if workspace.StreamingEnabled then
-            pcall(function() player:RequestStreamAroundAsync(targetPos,1.5) end)
-        end
         task.wait(0.25)
         if not groundPos then
-            local settled=findGroundNear(baseTarget,{c})
+            local settled=findGroundNear(baseTarget,{c},minRad)
             if settled then
                 targetPos=settled
                 c:PivotTo(CFrame.new(targetPos))
