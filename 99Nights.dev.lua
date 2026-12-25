@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.72"
+local VERSION="1.0.0-dev.73"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -237,8 +237,16 @@ local function landmarkCandidates()
         end
         local idx=landmarkIds[x]
         local baseName=def.label
-        if string.lower(x.Name)~=string.lower(def.label) and def.cat~="RIFT" then
-            baseName=def.label.." ("..x.Name..")"
+        local rawName=x.Name
+        if def.cat=="RIFT" and string.lower(rawName)=="rift" and x.Parent then
+            local par=x.Parent
+            if string.lower(par.Name)=="functional" and par.Parent then par=par.Parent end
+            if par and par.Name~="Landmarks" and par.Name~="Rifts" and par.Name~="Map" then
+                rawName=par.Name
+            end
+        end
+        if string.lower(rawName)~=string.lower(def.label) then
+            baseName=def.label.." ("..rawName..")"
         end
         local dispName=(def.cat=="RIFT" or (landmarkCounts[def.label] or 0)>1)
             and (baseName.." #"..tostring(idx)) or baseName
@@ -260,7 +268,21 @@ local function landmarkCandidates()
             end
         end
     end
-    scanContainer(resolve({"Map","Landmarks"}),1,false)
+    local landmarks=resolve({"Map","Landmarks"})
+    scanContainer(landmarks,1,false)
+    if landmarks then
+        for _,d in ipairs(landmarks:GetDescendants()) do
+            if (d:IsA("Model") or d:IsA("BasePart")) then
+                local dl=string.lower(d.Name)
+                if string.find(dl,"rift",1,true) and not string.find(dl,"drift",1,true) then
+                    local par=d.Parent
+                    if not (par and string.find(string.lower(par.Name),"rift",1,true)) then
+                        tryAdd(d,true)
+                    end
+                end
+            end
+        end
+    end
     scanContainer(workspace:FindFirstChild("Rifts") or resolve({"Map","Rifts"}),1,true)
     scanContainer(workspace:FindFirstChild("Map"),1,false)
     scanContainer(workspace:FindFirstChild("Structures"),0,false)
