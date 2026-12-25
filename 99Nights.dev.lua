@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.71"
+local VERSION="1.0.0-dev.72"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -483,6 +483,59 @@ local function teleportPlayer(row)
     return teleportPos(p+Vector3.new(0,8,0),string.format("%s (%.0f, %.0f, %.0f)",row.name,p.X,p.Y,p.Z))
 end
 
+local function revealMap()
+    if ctx.RevealingMap then
+        ctx.RevealingMap=false
+        say("Stopping Reveal Map...")
+        return
+    end
+    local c,h,r=character()
+    if not c or not h or not r then say("Character unavailable"); return end
+    ctx.RevealingMap=true
+    if ctx.Refresh then ctx.Refresh() end
+    task.spawn(function()
+        local startCF=c:GetPivot()
+        local prevAnchored=r.Anchored
+        local fire=resolve({"Map","Campground","MainFire"})
+        local center=(fire and position(fire)) or Vector3.new(0,0,0)
+        local points={}
+        for rad=200,1100,180 do
+            local steps=math.max(8,math.floor((2*math.pi*rad)/210))
+            for i=0,steps-1 do
+                local a=(i/steps)*math.pi*2
+                table.insert(points,Vector3.new(center.X+rad*math.cos(a),45,center.Z+rad*math.sin(a)))
+            end
+        end
+        pcall(function()
+            h.Sit=false
+            r.Anchored=true
+            for idx,pt in ipairs(points) do
+                if not ctx.Alive or not ctx.RevealingMap then break end
+                local curC,_,curR=character()
+                if curC~=c or curR~=r then break end
+                c:PivotTo(CFrame.new(pt))
+                r.AssemblyLinearVelocity=Vector3.zero
+                r.AssemblyAngularVelocity=Vector3.zero
+                if idx%5==1 or idx==#points then
+                    say(string.format("Revealing Map: %d/%d...",idx,#points))
+                end
+                task.wait(0.11)
+            end
+            if c and c.Parent and r and r.Parent then
+                c:PivotTo(startCF)
+                r.AssemblyLinearVelocity=Vector3.zero
+                r.AssemblyAngularVelocity=Vector3.zero
+            end
+        end)
+        if r and r.Parent then r.Anchored=prevAnchored end
+        local finished=ctx.RevealingMap
+        ctx.RevealingMap=false
+        ctx._mapRows=landmarkCandidates()
+        say(finished and ("Map Revealed! Found "..tostring(#ctx._mapRows).." landmarks") or "Reveal Map stopped")
+        if ctx.Refresh then ctx.Refresh() end
+    end)
+end
+
 ctx.Character=character
 ctx.Position=position
 ctx.IsChest=chest
@@ -491,6 +544,7 @@ ctx.TeleportPos=teleportPos
 ctx.Candidates=candidates
 ctx.LandmarkCandidates=landmarkCandidates
 ctx.TeleportLandmark=teleportLandmark
+ctx.RevealMap=revealMap
 ctx.InstantOpenChest=instantOpenChest
 ctx.PlayerCandidates=playerCandidates
 ctx.TeleportPlayer=teleportPlayer
@@ -2875,10 +2929,14 @@ local function refresh(background)
     end
 
     if activeTab=="map" then
-        button(list,"Scan Map (Main Landmarks & Rifts)",6,6,348,30,C.accent,function()
+        button(list,"Scan Map",6,6,170,30,C.accent,function()
             ctx._mapRows=ctx.LandmarkCandidates and ctx.LandmarkCandidates() or {}
             ctx.Say("Scanned "..tostring(#ctx._mapRows).." main landmarks")
             ctx.Refresh()
+        end)
+        local revOn=ctx.RevealingMap==true
+        button(list,revOn and "Stop Reveal" or "Reveal Map",184,6,170,30,revOn and C.red or C.green,function()
+            if ctx.RevealMap then ctx.RevealMap() end
         end)
         local rows=ctx._mapRows
         if not rows then
