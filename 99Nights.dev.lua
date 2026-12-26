@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.75"
+local VERSION="1.0.0-dev.76"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -550,49 +550,284 @@ local function revealMap()
         say("Stopping Reveal Map...")
         return
     end
-    local c,h,r=character()
-    if not c or not h or not r then say("Character unavailable"); return end
     ctx.RevealingMap=true
     if ctx.Refresh then ctx.Refresh() end
     task.spawn(function()
-        local startCF=c:GetPivot()
-        local prevAnchored=r.Anchored
-        local fire=resolve({"Map","Campground","MainFire"})
-        local center=(fire and position(fire)) or Vector3.new(0,0,0)
-        local points={}
-        for rad=200,1100,180 do
-            local steps=math.max(8,math.floor((2*math.pi*rad)/210))
-            for i=0,steps-1 do
-                local a=(i/steps)*math.pi*2
-                table.insert(points,Vector3.new(center.X+rad*math.cos(a),45,center.Z+rad*math.sin(a)))
+        local rs=game:GetService("ReplicatedStorage")
+        local reFolder=rs:FindFirstChild("RemoteEvents")
+        local discoverRE=reFolder and reFolder:FindFirstChild("MapCellsDiscovered")
+        local foundLandmarkRE=reFolder and reFolder:FindFirstChild("FoundLandmark")
+        local shopsFolder=rs:FindFirstChild("Shops")
+        local radarObj=shopsFolder and shopsFolder:FindFirstChild("Radar")
+
+        -- Unlock landmark icons on client map
+        pcall(function() rs:SetAttribute("UnlockMap",true) end)
+
+        -- Locate MapDrawClient module
+        local mod
+        pcall(function()
+            local ps=player:FindFirstChild("PlayerScripts")
+            local client=ps and ps:FindFirstChild("Client")
+            local sm=client and client:FindFirstChild("StructureModules")
+            local ms=sm and sm:FindFirstChild("MapDrawClient")
+            if ms then mod=require(ms) end
+        end)
+
+        local surfaceGrid,caveGrid
+        local iconGrids={}
+        local fullUpdateMap,updateRow,fullUpdateCaveMap,updateCaveRow,updateMapRange
+
+        local getUpvals=(debug and debug.getupvalues) or getupvalues
+        local function fnName(fn)
+            if debug and debug.info then
+                local ok,n=pcall(debug.info,fn,"n")
+                if ok and type(n)=="string" then return n end
+            end
+            return ""
+        end
+
+        if type(mod)=="table" and type(getUpvals)=="function" then
+            local visitedFn,visitedTbl={},{}
+            local queue={}
+            local function enqueue(fn,depth)
+                if type(fn)=="function" and not visitedFn[fn] and depth<=4 then
+                    visitedFn[fn]=true
+                    table.insert(queue,{fn=fn,depth=depth})
+                end
+            end
+            -- Prioritize functions that directly reference v_u_12 / v_u_13 / UpdateRow / Init
+            enqueue(mod.RevealAlienSpot,1)
+            enqueue(mod.IsAlienIconFound,1)
+            enqueue(mod.Init,1)
+            for _,v in pairs(mod) do
+                if type(v)=="function" then enqueue(v,1) end
+            end
+            -- MapDrawClient defines FullUpdateMap/UpdateRow/UncoverTilesAroundPlayer as script globals (in getfenv)
+            if type(getfenv)=="function" then
+                local seenEnv={}
+                for _,v in pairs(mod) do
+                    if type(v)=="function" then
+                        local okEnv,env=pcall(getfenv,v)
+                        if okEnv and type(env)=="table" and not seenEnv[env] then
+                            seenEnv[env]=true
+                            for _,k in ipairs({
+                                "FullUpdateMap","UpdateRow","FullUpdateCaveMap","UpdateCaveRow",
+                                "UpdateMapRange","UncoverTilesAroundPlayer","LoadMapOnRejoin",
+                                "PrepareMap","PrepareCaveMap"
+                            }) do
+                                local gfn=rawget(env,k)
+                                if type(gfn)=="function" then
+                                    if k=="FullUpdateMap" then fullUpdateMap=gfn
+                                    elseif k=="UpdateRow" then updateRow=gfn
+                                    elseif k=="FullUpdateCaveMap" then fullUpdateCaveMap=gfn
+                                    elseif k=="UpdateCaveRow" then updateCaveRow=gfn
+                                    elseif k=="UpdateMapRange" then updateMapRange=gfn
+                                    end
+                                    enqueue(gfn,1)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            local qi=1
+            while qi<=#queue do
+                local cur=queue[qi]; qi=qi+1
+                local name=fnName(cur.fn)
+                if name=="FullUpdateMap" then fullUpdateMap=cur.fn
+                elseif name=="UpdateRow" then updateRow=cur.fn
+                elseif name=="FullUpdateCaveMap" then fullUpdateCaveMap=cur.fn
+                elseif name=="UpdateCaveRow" then updateCaveRow=cur.fn
+                elseif name=="UpdateMapRange" then updateMapRange=cur.fn
+                end
+                local ok,ups=pcall(getUpvals,cur.fn)
+                if ok and type(ups)=="table" then
+                    for _,val in pairs(ups) do
+                        local tv=type(val)
+                        if tv=="function" then
+                            enqueue(val,cur.depth+1)
+                        elseif tv=="table" and not visitedTbl[val] then
+                            visitedTbl[val]=true
+                            local hasFogOrBound,hasUndisc,discCount,rowCount,isIconGrid=false,false,0,0,false
+                            for r=0,70 do
+                                local row=rawget(val,r)
+                                if type(row)=="table" then
+                                    rowCount=rowCount+1
+                                    for c=0,70 do
+                                        local cell=rawget(row,c)
+                                        if cell=="Fog" or cell=="Boundary" then
+                                            hasFogOrBound=true; break
+                                        elseif cell=="Undiscovered" then
+                                            hasUndisc=true; break
+                                        elseif cell=="Discovered" then
+                                            discCount=discCount+1; break
+                                        elseif type(cell)=="table" then
+                                            local _,first=next(cell)
+                                            if typeof(first)=="Instance" and first:IsA("GuiObject") then
+                                                isIconGrid=true; break
+                                            end
+                                        end
+                                    end
+                                    if hasFogOrBound or hasUndisc or isIconGrid then break end
+                                end
+                            end
+                            if hasFogOrBound then
+                                if not surfaceGrid then surfaceGrid=val end
+                            elseif hasUndisc then
+                                if not caveGrid then caveGrid=val end
+                            elseif isIconGrid then
+                                table.insert(iconGrids,val)
+                            elseif discCount>0 then
+                                if not surfaceGrid and rowCount>=65 then
+                                    surfaceGrid=val
+                                elseif not caveGrid and val~=surfaceGrid then
+                                    caveGrid=val
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
-        pcall(function()
-            h.Sit=false
-            r.Anchored=true
-            for idx,pt in ipairs(points) do
-                if not ctx.Alive or not ctx.RevealingMap then break end
-                local curC,_,curR=character()
-                if curC~=c or curR~=r then break end
-                c:PivotTo(CFrame.new(pt))
-                r.AssemblyLinearVelocity=Vector3.zero
-                r.AssemblyAngularVelocity=Vector3.zero
-                if idx%5==1 or idx==#points then
-                    say(string.format("Revealing Map: %d/%d...",idx,#points))
+
+        if updateMapRange then pcall(updateMapRange) end
+
+        local surfaceCells,caveCells={},{}
+        if surfaceGrid then
+            for r=0,70 do
+                local row=rawget(surfaceGrid,r)
+                if type(row)=="table" then
+                    for c=0,70 do
+                        if rawget(row,c)=="Fog" then
+                            row[c]="Discovered"
+                            table.insert(surfaceCells,{Row=r,Col=c})
+                        end
+                    end
                 end
-                task.wait(0.11)
             end
-            if c and c.Parent and r and r.Parent then
-                c:PivotTo(startCF)
-                r.AssemblyLinearVelocity=Vector3.zero
-                r.AssemblyAngularVelocity=Vector3.zero
+        else
+            -- Fallback when executor lacks debug.getupvalues: compute all cells within MapRange
+            local mapRange=(tonumber(workspace:GetAttribute("MapRange")) or 1400)+25
+            local maxSq=mapRange*mapRange
+            for r=0,70 do
+                local wz=r*40-1400
+                for c=0,70 do
+                    local wx=c*40-1400
+                    if wx*wx+wz*wz<=maxSq then
+                        table.insert(surfaceCells,{Row=r,Col=c})
+                    end
+                end
             end
-        end)
-        if r and r.Parent then r.Anchored=prevAnchored end
+        end
+
+        if caveGrid then
+            for r=0,70 do
+                local row=rawget(caveGrid,r)
+                if type(row)=="table" then
+                    for c=0,70 do
+                        if rawget(row,c)=="Undiscovered" then
+                            row[c]="Discovered"
+                            table.insert(caveCells,{Row=r,Col=c})
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Reveal landmark icons on client map & report undiscovered landmarks
+        local revealedIcons=0
+        local function revealIconObj(obj)
+            if typeof(obj)~="Instance" or not obj:IsA("GuiObject") then return end
+            local sName=obj:GetAttribute("StructureName")
+            if sName then
+                if not obj.Visible then revealedIcons=revealedIcons+1 end
+                obj.Visible=true
+                if foundLandmarkRE and radarObj then
+                    local key=string.gsub(string.gsub(tostring(sName),"%d","")," ","_")
+                    if radarObj:GetAttribute(key)==false then
+                        pcall(function() foundLandmarkRE:FireServer(sName) end)
+                    end
+                end
+            else
+                obj.Visible=true
+            end
+        end
+        for _,ig in ipairs(iconGrids) do
+            for r=0,70 do
+                local row=rawget(ig,r)
+                if type(row)=="table" then
+                    for c=0,70 do
+                        local list=rawget(row,c)
+                        if type(list)=="table" then
+                            for _,obj in pairs(list) do revealIconObj(obj) end
+                        end
+                    end
+                end
+            end
+        end
+        if type(mod)=="table" then
+            pcall(function()
+                if type(mod.RevealBeehiveTreeIcons)=="function" then mod.RevealBeehiveTreeIcons() end
+            end)
+            pcall(function()
+                local mf=type(mod.GetMapFrame)=="function" and mod.GetMapFrame() or nil
+                local holder=mf and mf.Parent or nil
+                for _,root in ipairs({mf,holder}) do
+                    if root then
+                        for _,d in ipairs(root:GetDescendants()) do
+                            if d:IsA("GuiObject") and d:GetAttribute("StructureName") then
+                                revealIconObj(d)
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        -- Instant local visual redraw
+        if fullUpdateMap then
+            pcall(fullUpdateMap)
+        elseif updateRow then
+            for r=0,70 do pcall(updateRow,r) end
+        end
+        if fullUpdateCaveMap then
+            pcall(fullUpdateCaveMap)
+        elseif updateCaveRow then
+            for r=0,70 do pcall(updateCaveRow,r) end
+        end
+
+        -- Sync revealed cells to server (also updates teammates/alts) in safe chunks
+        local totalCells=#surfaceCells+#caveCells
+        if discoverRE and totalCells>0 then
+            say(string.format("Map Revealed locally! Syncing %d cells...",totalCells))
+            local CHUNK=200
+            local si,ci=1,1
+            while ctx.Alive and ctx.RevealingMap and (si<=#surfaceCells or ci<=#caveCells) do
+                local sBatch,cBatch={},{}
+                for _=1,CHUNK do
+                    if si<=#surfaceCells then
+                        table.insert(sBatch,surfaceCells[si]); si=si+1
+                    else break end
+                end
+                for _=1,CHUNK do
+                    if ci<=#caveCells then
+                        table.insert(cBatch,caveCells[ci]); ci=ci+1
+                    else break end
+                end
+                pcall(function() discoverRE:FireServer(sBatch,cBatch) end)
+                if si<=#surfaceCells or ci<=#caveCells then task.wait(0.05) end
+            end
+        end
+
         local finished=ctx.RevealingMap
         ctx.RevealingMap=false
         ctx._mapRows=landmarkCandidates()
-        say(finished and ("Map Revealed! Found "..tostring(#ctx._mapRows).." landmarks") or "Reveal Map stopped")
+        if finished then
+            say(string.format("Map Revealed! %d cells (%d landmarks)",totalCells,#ctx._mapRows))
+        else
+            say("Reveal Map stopped")
+        end
         if ctx.Refresh then ctx.Refresh() end
     end)
 end
