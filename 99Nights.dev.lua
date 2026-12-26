@@ -1,5 +1,5 @@
 -- GENERATED DEV BUILD; edit src modules, not this artifact.
-local VERSION="1.0.0-dev.74"
+local VERSION="1.0.0-dev.75"
 local MODULES={}
 MODULES["World"]=(function()
 return function(ctx)
@@ -304,29 +304,48 @@ local function landmarkCandidates()
     end)
     return rows
 end
-local function findGroundNear(origin,excludeList,minRadius)
+local function findGroundNear(origin,excludeList,minRadius,isRift)
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances=excludeList
     params.RespectCanCollide=true
     local offsets={}
-    local radii=(minRadius and minRadius>0) and {minRadius,minRadius+8,minRadius+16} or {10,20,34}
+    local radii=(minRadius and minRadius>0) and {minRadius,minRadius+10,minRadius+22} or {10,20,34}
     if not minRadius or minRadius<=0 then table.insert(offsets,Vector3.zero) end
     for _,rad in ipairs(radii) do
-        for i=0,7 do
-            local a=i*math.pi/4
+        for i=0,11 do
+            local a=i*(math.pi*2/12)
             table.insert(offsets,Vector3.new(rad*math.cos(a),0,rad*math.sin(a)))
         end
     end
     local startY=math.max(origin.Y+80,120)
+    local minNormal=isRift and 0.78 or 0.55
     for _,off in ipairs(offsets) do
         local from=Vector3.new(origin.X+off.X,startY,origin.Z+off.Z)
         local hit=workspace:Raycast(from,Vector3.new(0,-280,0),params)
-        if hit and hit.Normal.Y>0.55 then
-            return hit.Position+Vector3.new(0,4.5,0)
+        if hit and hit.Normal.Y>minNormal then
+            local okHit=true
+            if isRift then
+                if hit.Position.Y<origin.Y-5 then okHit=false end
+                if hit.Instance and string.find(string.lower(hit.Instance.Name),"rift",1,true) then okHit=false end
+            end
+            if okHit then
+                return hit.Position+Vector3.new(0,4.5,0)
+            end
         end
     end
     return nil
+end
+local function riftSafeRadius(item)
+    local rad=40
+    if item and item:IsDescendantOf(workspace) and item:IsA("Model") then
+        local okB,_,sz=pcall(function() return item:GetBoundingBox() end)
+        if okB and typeof(sz)=="Vector3" then
+            local halfSpan=math.max(sz.X,sz.Z)/2
+            rad=math.clamp(math.ceil(halfSpan)+14,38,75)
+        end
+    end
+    return rad
 end
 local function teleportLandmark(row)
     if not row then return false end
@@ -335,7 +354,8 @@ local function teleportLandmark(row)
     local p=(row.item and landmarkPos(row.item)) or row.pos
     if not p then say("Landmark position unavailable"); return false end
     local baseTarget=p
-    if row.item and row.item:IsDescendantOf(workspace) then
+    local isRift=(row.cat=="RIFT")
+    if not isRift and row.item and row.item:IsDescendantOf(workspace) then
         local door=row.item:FindFirstChild("EntryDoors",true)
             or row.item:FindFirstChild("Entrance",true)
             or row.item:FindFirstChild("Door",true)
@@ -344,9 +364,12 @@ local function teleportLandmark(row)
             baseTarget=dp
         end
     end
-    local isRift=(row.cat=="RIFT")
-    local minRad=isRift and 20 or 10
-    local groundPos=findGroundNear(baseTarget,{c},minRad)
+    local exclude={c}
+    if isRift and row.item and row.item:IsDescendantOf(workspace) then
+        table.insert(exclude,row.item)
+    end
+    local minRad=isRift and riftSafeRadius(row.item) or 10
+    local groundPos=findGroundNear(baseTarget,exclude,minRad,isRift)
     local targetPos=groundPos or Vector3.new(baseTarget.X+minRad,math.max(baseTarget.Y+12,24),baseTarget.Z)
     if workspace.StreamingEnabled then
         task.spawn(function()
@@ -360,9 +383,24 @@ local function teleportLandmark(row)
         c:PivotTo(CFrame.new(targetPos))
         r.AssemblyLinearVelocity=Vector3.zero
         r.AssemblyAngularVelocity=Vector3.zero
-        task.wait(0.25)
-        if not groundPos then
-            local settled=findGroundNear(baseTarget,{c},minRad)
+        task.wait(0.28)
+        if isRift then
+            local liveP=(row.item and landmarkPos(row.item)) or baseTarget
+            local liveRad=riftSafeRadius(row.item)
+            local settled=findGroundNear(liveP,exclude,liveRad,true)
+            if settled then
+                targetPos=settled
+                c:PivotTo(CFrame.new(targetPos))
+                r.AssemblyLinearVelocity=Vector3.zero
+                r.AssemblyAngularVelocity=Vector3.zero
+            elseif (Vector3.new(targetPos.X-liveP.X,0,targetPos.Z-liveP.Z)).Magnitude<liveRad-2 then
+                targetPos=Vector3.new(liveP.X+liveRad,math.max(liveP.Y+12,24),liveP.Z)
+                c:PivotTo(CFrame.new(targetPos))
+                r.AssemblyLinearVelocity=Vector3.zero
+                r.AssemblyAngularVelocity=Vector3.zero
+            end
+        elseif not groundPos then
+            local settled=findGroundNear(baseTarget,exclude,minRad,false)
             if settled then
                 targetPos=settled
                 c:PivotTo(CFrame.new(targetPos))
